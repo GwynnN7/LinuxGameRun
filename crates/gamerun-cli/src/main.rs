@@ -1,11 +1,13 @@
-use std::os::unix::process::CommandExt;
+use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::PathBuf;
 use std::process::{Command, ExitCode};
 
 use gamerun_core::config::{
     Config, OptionKind, OverrideValue, default_config_path, default_state_dir, last_launch_log_path,
 };
-use gamerun_core::hooks::{ActiveSessionGuard, run_shell_hooks};
+use gamerun_core::hooks::{
+    ActiveSessionGuard, ChildWaitOutcome, SignalTrap, run_shell_hooks, wait_child_with_signals,
+};
 use gamerun_core::resolve::{
     ResolveRequest, RuntimeContext, append_launch_error_log, append_launch_log,
     extract_config_path_from_args, parse_cli_args, resolve_command, validate_executables,
@@ -213,13 +215,21 @@ fn run() -> Result<ExitCode, LaunchFailure> {
         ));
     }
 
-    // Lifecycle hooks with `on_end`: track active game PIDs via file lock, spawn child,
-    // wait for exit, then run `on_end` once the last active game finishes.
+    // Lifecycle hooks with `on_end`: catch SIGINT/SIGTERM/SIGHUP so Ctrl+C, Steam Stop,
+    // or terminal hangup cannot kill `gamerun` before `on_end` hooks finish running.
+    let signal_trap = SignalTrap::install();
     let guard = ActiveSessionGuard::acquire(default_state_dir(), resolved.hooks.clone());
+
+    if let Some(sig) = signal_trap.received_signal() {
+        guard.finish_immediate();
+        let code = (128 + sig).clamp(0, 255) as u8;
+        return Ok(ExitCode::from(code));
+    }
+
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(spawn_err) => {
-            guard.finish();
+            guard.finish_immediate();
             return Err(LaunchFailure::new(
                 "Failed to Launch Game",
                 format!("Could not execute '{}': {spawn_err}", resolved.argv[0]),
@@ -230,24 +240,37 @@ fn run() -> Result<ExitCode, LaunchFailure> {
         }
     };
 
-    let status = child.wait();
-    guard.finish();
-
-    match status {
-        Ok(s) => {
-            let code = s.code().unwrap_or(1).clamp(0, 255) as u8;
+    match wait_child_with_signals(&mut child, &signal_trap) {
+        ChildWaitOutcome::Exited(s) => {
+            guard.finish();
+            let code = s
+                .code()
+                .or_else(|| s.signal().map(|sig| 128 + sig))
+                .unwrap_or(1)
+                .clamp(0, 255) as u8;
             Ok(ExitCode::from(code))
         }
-        Err(wait_err) => Err(LaunchFailure::new(
-            "Game Process Error",
-            format!(
-                "Failed while waiting for '{}': {wait_err}",
-                resolved.argv[0]
-            ),
-            format!("Resolved command:\n{}", resolved.format_shell_preview()),
-            resolved.game_key.clone(),
-            true,
-        )),
+        ChildWaitOutcome::SignaledWhileWaiting { signal, status } => {
+            guard.finish_immediate();
+            let code = status
+                .and_then(|s| s.code().or_else(|| s.signal().map(|sig| 128 + sig)))
+                .unwrap_or(128 + signal)
+                .clamp(0, 255) as u8;
+            Ok(ExitCode::from(code))
+        }
+        ChildWaitOutcome::WaitError(wait_err) => {
+            guard.finish_immediate();
+            Err(LaunchFailure::new(
+                "Game Process Error",
+                format!(
+                    "Failed while waiting for '{}': {wait_err}",
+                    resolved.argv[0]
+                ),
+                format!("Resolved command:\n{}", resolved.format_shell_preview()),
+                resolved.game_key.clone(),
+                true,
+            ))
+        }
     }
 }
 

@@ -1,7 +1,8 @@
 use std::fs::{self, File, OpenOptions};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,160 @@ use crate::resolve::ResolvedHooks;
 const LOCK_FILE_NAME: &str = "hooks.lock";
 const ACTIVE_DIR_NAME: &str = "active_sessions";
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+const POST_SIGNAL_CHILD_GRACE: Duration = Duration::from_secs(5);
+
+static LAST_SIGNAL: AtomicI32 = AtomicI32::new(0);
+static SIGNAL_COUNT: AtomicUsize = AtomicUsize::new(0);
+
+extern "C" fn handle_termination_signal(sig: libc::c_int) {
+    LAST_SIGNAL.store(sig, Ordering::SeqCst);
+    SIGNAL_COUNT.fetch_add(1, Ordering::SeqCst);
+}
+
+/// Returns the most recent termination signal (`SIGINT`/`SIGTERM`/`SIGHUP`) caught by an
+/// active [`SignalTrap`], if any.
+pub fn received_termination_signal() -> Option<i32> {
+    let sig = LAST_SIGNAL.load(Ordering::SeqCst);
+    if sig == 0 { None } else { Some(sig) }
+}
+
+/// Installs async-signal-safe handlers for `SIGINT`, `SIGTERM`, and `SIGHUP` so `gamerun`
+/// isn't killed before running `on_end` lifecycle hooks (e.g. on terminal `Ctrl+C`, Steam's
+/// Stop button, or terminal hangup).
+///
+/// Because real handler functions (not `SIG_IGN`) are installed, POSIX automatically resets
+/// these signals back to `SIG_DFL` in `exec`'d child processes.
+pub struct SignalTrap {
+    prev_int: Option<libc::sigaction>,
+    prev_term: Option<libc::sigaction>,
+    prev_hup: Option<libc::sigaction>,
+}
+
+impl SignalTrap {
+    pub fn install() -> Self {
+        LAST_SIGNAL.store(0, Ordering::SeqCst);
+        SIGNAL_COUNT.store(0, Ordering::SeqCst);
+
+        Self {
+            prev_int: install_handler(libc::SIGINT),
+            prev_term: install_handler(libc::SIGTERM),
+            prev_hup: install_handler(libc::SIGHUP),
+        }
+    }
+
+    pub fn received_signal(&self) -> Option<i32> {
+        received_termination_signal()
+    }
+
+    pub fn signal_count(&self) -> usize {
+        SIGNAL_COUNT.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for SignalTrap {
+    fn drop(&mut self) {
+        if let Some(prev) = self.prev_int {
+            unsafe {
+                let _ = libc::sigaction(libc::SIGINT, &prev, std::ptr::null_mut());
+            }
+        }
+        if let Some(prev) = self.prev_term {
+            unsafe {
+                let _ = libc::sigaction(libc::SIGTERM, &prev, std::ptr::null_mut());
+            }
+        }
+        if let Some(prev) = self.prev_hup {
+            unsafe {
+                let _ = libc::sigaction(libc::SIGHUP, &prev, std::ptr::null_mut());
+            }
+        }
+    }
+}
+
+fn install_handler(sig: libc::c_int) -> Option<libc::sigaction> {
+    unsafe {
+        let mut new_action: libc::sigaction = std::mem::zeroed();
+        new_action.sa_sigaction = handle_termination_signal as *const () as usize;
+        new_action.sa_flags = 0;
+        libc::sigemptyset(&mut new_action.sa_mask);
+
+        let mut old_action: libc::sigaction = std::mem::zeroed();
+        if libc::sigaction(sig, &new_action, &mut old_action) == 0 {
+            Some(old_action)
+        } else {
+            None
+        }
+    }
+}
+
+/// Result of supervising a spawned game child while a [`SignalTrap`] is installed.
+pub enum ChildWaitOutcome {
+    Exited(ExitStatus),
+    SignaledWhileWaiting {
+        signal: i32,
+        status: Option<ExitStatus>,
+    },
+    WaitError(std::io::Error),
+}
+
+/// Waits for `child` to exit while monitoring `trap` for `SIGINT`/`SIGTERM`/`SIGHUP`.
+///
+/// On the first termination signal, forwards the signal to `child` and waits up to
+/// [`POST_SIGNAL_CHILD_GRACE`] for `child` to exit cleanly. On a second signal (or once
+/// the grace window expires), stops waiting so `on_end` lifecycle hooks still execute.
+pub fn wait_child_with_signals(child: &mut Child, trap: &SignalTrap) -> ChildWaitOutcome {
+    let child_pid = child.id() as libc::pid_t;
+    let mut forwarded_count: usize = 0;
+    let mut first_signal_at: Option<Instant> = None;
+
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                if let Some(sig) = trap.received_signal() {
+                    return ChildWaitOutcome::SignaledWhileWaiting {
+                        signal: sig,
+                        status: Some(status),
+                    };
+                }
+                return ChildWaitOutcome::Exited(status);
+            }
+            Ok(None) => {
+                let count = trap.signal_count();
+                if count > forwarded_count {
+                    let sig = trap.received_signal().unwrap_or(libc::SIGTERM);
+                    if forwarded_count == 0 {
+                        // Forward to child so direct `kill -TERM <gamerun>` / Steam Stop also
+                        // terminates the wrapped process (for terminal Ctrl+C, the foreground
+                        // process group already got SIGINT, so this is harmless).
+                        unsafe {
+                            let _ = libc::kill(child_pid, sig);
+                        }
+                        first_signal_at = Some(Instant::now());
+                        forwarded_count = count;
+                    } else {
+                        // Second signal while waiting: stop waiting immediately so `on_end` runs.
+                        return ChildWaitOutcome::SignaledWhileWaiting {
+                            signal: sig,
+                            status: None,
+                        };
+                    }
+                }
+
+                if let Some(t0) = first_signal_at
+                    && t0.elapsed() >= POST_SIGNAL_CHILD_GRACE
+                {
+                    return ChildWaitOutcome::SignaledWhileWaiting {
+                        signal: trap.received_signal().unwrap_or(libc::SIGTERM),
+                        status: None,
+                    };
+                }
+
+                thread::sleep(POLL_INTERVAL);
+            }
+            Err(err) => return ChildWaitOutcome::WaitError(err),
+        }
+    }
+}
 
 /// Tracks active `gamerun` sessions on disk using an exclusive file lock (`File::lock`)
 /// and per-PID marker files so `on_start` runs only when the FIRST game starts and `on_end`
@@ -58,15 +213,22 @@ impl ActiveSessionGuard {
     /// `end_delay_ms`, if configured), executes `hooks.on_end`.
     pub fn finish(mut self) {
         let timeout = Duration::from_millis(self.hooks.command_timeout_ms);
-        self.finish_inner(|cmds| run_shell_hooks("on_end", cmds, timeout));
+        self.finish_inner(false, |cmds| run_shell_hooks("on_end", cmds, timeout));
+    }
+
+    /// Unregisters this session and runs `hooks.on_end` immediately without waiting for
+    /// `end_delay_ms` (used when interrupted by `SIGINT`/`SIGTERM`/`SIGHUP`).
+    pub fn finish_immediate(mut self) {
+        let timeout = Duration::from_millis(self.hooks.command_timeout_ms);
+        self.finish_inner(true, |cmds| run_shell_hooks("on_end", cmds, timeout));
     }
 
     /// Testable variant allowing a custom runner callback instead of spawning `sh -c`.
     pub fn finish_with_runner(mut self, runner: impl FnOnce(&[String])) {
-        self.finish_inner(runner);
+        self.finish_inner(false, runner);
     }
 
-    fn finish_inner(&mut self, runner: impl FnOnce(&[String])) {
+    fn finish_inner(&mut self, skip_delay: bool, runner: impl FnOnce(&[String])) {
         if self.finished {
             return;
         }
@@ -82,8 +244,15 @@ impl ActiveSessionGuard {
             return;
         }
 
-        if self.hooks.end_delay_ms > 0 {
-            thread::sleep(Duration::from_millis(self.hooks.end_delay_ms));
+        if !skip_delay && self.hooks.end_delay_ms > 0 {
+            let deadline = Instant::now() + Duration::from_millis(self.hooks.end_delay_ms);
+            while Instant::now() < deadline {
+                if received_termination_signal().is_some() {
+                    break;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                thread::sleep(remaining.min(POLL_INTERVAL));
+            }
             let remaining_after_delay = Self::with_lock(&self.state_dir, |active_dir| {
                 prune_and_list_active_pids(active_dir).len()
             })
@@ -122,7 +291,8 @@ impl Drop for ActiveSessionGuard {
     fn drop(&mut self) {
         if !self.finished {
             let timeout = Duration::from_millis(self.hooks.command_timeout_ms);
-            self.finish_inner(|cmds| run_shell_hooks("on_end", cmds, timeout));
+            let skip_delay = received_termination_signal().is_some();
+            self.finish_inner(skip_delay, |cmds| run_shell_hooks("on_end", cmds, timeout));
         }
     }
 }
@@ -245,5 +415,17 @@ fn prune_and_list_active_pids(active_dir: &Path) -> Vec<u32> {
 }
 
 fn is_pid_alive(pid: u32) -> bool {
-    Path::new(&format!("/proc/{pid}")).exists()
+    let proc_dir = PathBuf::from(format!("/proc/{pid}"));
+    if !proc_dir.exists() {
+        return false;
+    }
+    // Treat zombie/dead processes ('Z' or 'X') as no longer active.
+    if let Ok(stat) = fs::read_to_string(proc_dir.join("stat"))
+        && let Some((_, rest)) = stat.rsplit_once(')')
+        && let Some(state) = rest.trim_start().chars().next()
+        && matches!(state, 'Z' | 'X')
+    {
+        return false;
+    }
+    true
 }
