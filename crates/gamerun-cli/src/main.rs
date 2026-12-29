@@ -8,6 +8,13 @@ use gamerun_core::config::{
 use gamerun_core::hooks::{
     ActiveSessionGuard, ChildWaitOutcome, SignalTrap, run_shell_hooks, wait_child_with_signals,
 };
+use gamerun_core::launchers::discover_all_games;
+use gamerun_core::optiscaler::catalog::OptiScalerCatalog;
+use gamerun_core::optiscaler::detect::{detect_exe_dir, detect_exe_dir_from_argv};
+use gamerun_core::optiscaler::install::{SyncOutcome, load_manifest, sync_game};
+use gamerun_core::optiscaler::{
+    ResolvedOptiScalerConfig, optiscaler_data_root, optiscaler_state_root,
+};
 use gamerun_core::resolve::{
     ResolveRequest, RuntimeContext, append_launch_error_log, append_launch_log,
     extract_config_path_from_args, parse_cli_args, resolve_command, validate_executables,
@@ -124,6 +131,11 @@ fn run() -> Result<ExitCode, LaunchFailure> {
         return Ok(ExitCode::SUCCESS);
     }
 
+    if parsed.list_hooks {
+        print_hooks(&config);
+        return Ok(ExitCode::SUCCESS);
+    }
+
     if parsed.list_presets {
         print_presets(&config);
         return Ok(ExitCode::SUCCESS);
@@ -187,6 +199,14 @@ fn run() -> Result<ExitCode, LaunchFailure> {
             "gamerun: warning: failed to write launch log to {}: {err}",
             log_path.display()
         );
+    }
+
+    // Fast offline OptiScaler sync (local cache only, < 2ms when up-to-date).
+    if let (Some(opti), Some(game_key)) = (&resolved.optiscaler, &resolved.game_key)
+        && opti.enabled
+        && opti.sync_on_launch
+    {
+        sync_optiscaler_on_launch(&config, game_key, opti, &resolved.argv);
     }
 
     let mut cmd = Command::new(&resolved.argv[0]);
@@ -270,6 +290,59 @@ fn run() -> Result<ExitCode, LaunchFailure> {
                 resolved.game_key.clone(),
                 true,
             ))
+        }
+    }
+}
+
+fn sync_optiscaler_on_launch(
+    config: &Config,
+    game_key: &str,
+    opti: &ResolvedOptiScalerConfig,
+    argv: &[String],
+) {
+    let data_root = optiscaler_data_root();
+    let state_root = optiscaler_state_root();
+    let catalog = OptiScalerCatalog::load(&data_root);
+
+    let target_dir = opti
+        .target_dir
+        .clone()
+        .or_else(|| load_manifest(&state_root, game_key).map(|m| m.target_dir))
+        .or_else(|| detect_exe_dir_from_argv(argv))
+        .or_else(|| {
+            let report = discover_all_games(config, None);
+            let disc = report.games.into_iter().find(|g| g.key == game_key)?;
+            let inst = disc.install_dir?;
+            detect_exe_dir(&inst, &disc.name)
+        });
+
+    let Some(target) = target_dir else {
+        eprintln!(
+            "gamerun: warning: OptiScaler enabled for '{game_key}' but target executable directory could not be detected (set it in gamerun-gui)."
+        );
+        return;
+    };
+
+    match sync_game(&data_root, &state_root, &catalog, game_key, &target, opti, false) {
+        Ok(SyncOutcome::UpToDate) => {}
+        Ok(SyncOutcome::Synced {
+            files_written,
+            warnings,
+            ..
+        }) => {
+            eprintln!(
+                "gamerun: synced OptiScaler ({files_written} files) in {}",
+                target.display()
+            );
+            for w in warnings {
+                eprintln!("gamerun: warning: OptiScaler: {w}");
+            }
+        }
+        Ok(SyncOutcome::Skipped(reason)) => {
+            eprintln!("gamerun: OptiScaler skipped: {reason}");
+        }
+        Err(err) => {
+            eprintln!("gamerun: warning: OptiScaler launch sync failed (continuing launch): {err}");
         }
     }
 }
@@ -388,7 +461,7 @@ fn print_help(config: &Config) {
     );
     println!("  --launcher <steam|heroic|custom> Restrict launcher auto-detection");
     println!(
-        "  --session <name>                Override detected session (default: hyprland or steamos)"
+        "  --session <name>                Apply a named session override (steamos is auto-detected)"
     );
     println!("  --no-session-rules              Skip [session_rules.<session>] force/remap rules");
     println!("  --no-hooks                      Skip on_start and on_end lifecycle hooks");
@@ -397,13 +470,17 @@ fn print_help(config: &Config) {
     println!(
         "  --list-options                  List dynamic options and CLI flags from config.toml"
     );
+    println!(
+        "  --list-hooks                    List lifecycle hooks and CLI flags from config.toml"
+    );
     println!("  --list-presets                  List presets from config.toml");
     println!("  -h, --help                      Show this help message");
     println!("  -V, --version                   Show version");
     println!();
     println!(
-        "DYNAMIC FLAGS (from config.toml): {} option(s) configured. Run `--list-options` to inspect.",
-        config.options.len()
+        "DYNAMIC FLAGS (from config.toml): {} option(s), {} hook(s) configured. Run `--list-options` or `--list-hooks` to inspect.",
+        config.options.len(),
+        config.hooks.len()
     );
 }
 
@@ -414,13 +491,9 @@ fn print_options(config: &Config) {
     }
 
     for opt in &config.options {
-        let default_str = match &opt.global_default {
-            OverrideValue::Bool(b) => b.to_string(),
-            OverrideValue::Choice(c) => c.clone(),
-        };
         let slot_str = opt.slot.map(|s| s.label()).unwrap_or("-");
         println!(
-            "{} ({}) [group={}, slot={}, priority={}, default={}]",
+            "{} ({}) [group={}, slot={}, priority={}]",
             opt.id,
             opt.name,
             if opt.group.is_empty() {
@@ -429,14 +502,10 @@ fn print_options(config: &Config) {
                 &opt.group
             },
             slot_str,
-            opt.priority,
-            default_str
+            opt.priority
         );
         if let Some(desc) = opt.description.as_deref().filter(|s| !s.is_empty()) {
             println!("  {desc}");
-        }
-        if !opt.when_session.is_empty() {
-            println!("  when_session: {}", opt.when_session.join(", "));
         }
         match opt.kind {
             OptionKind::Toggle => {
@@ -464,13 +533,41 @@ fn print_options(config: &Config) {
     }
 }
 
+fn print_hooks(config: &Config) {
+    if config.hooks.is_empty() {
+        println!("No hooks configured in config.toml.");
+        return;
+    }
+
+    for hook in &config.hooks {
+        println!(
+            "{} ({}) [priority={}, start={}, end={}]",
+            hook.id,
+            hook.name,
+            hook.priority,
+            hook.on_start.len(),
+            hook.on_end.len()
+        );
+        if let Some(desc) = hook.description.as_deref().filter(|s| !s.is_empty()) {
+            println!("  {desc}");
+        }
+        if let Some(flag) = hook.cli_flag.as_deref().filter(|s| !s.is_empty()) {
+            let clean = flag.trim_start_matches('-');
+            println!("  flags: --{clean}, --no-{clean}");
+        }
+    }
+}
+
 fn print_presets(config: &Config) {
     if config.presets.is_empty() {
         println!("No presets configured in config.toml.");
         return;
     }
 
-    for (id, preset) in &config.presets {
+    for id in config.ordered_preset_ids() {
+        let Some(preset) = config.presets.get(&id) else {
+            continue;
+        };
         println!("{id} — {}", preset.name);
         if let Some(desc) = preset.description.as_deref().filter(|s| !s.is_empty()) {
             println!("  {desc}");
@@ -484,7 +581,10 @@ fn print_presets(config: &Config) {
                     OverrideValue::Choice(c) => format!("{k}={c}"),
                 })
                 .collect();
-            println!("  overrides: {}", pairs.join(", "));
+            println!("  options: {}", pairs.join(", "));
+        }
+        if !preset.hooks.is_empty() {
+            println!("  hooks: {}", preset.hooks.join(", "));
         }
         if !preset.custom_env.is_empty() {
             let pairs: Vec<String> = preset

@@ -45,12 +45,19 @@ fn run_signal_case(
     let cfg = format!(
         r#"schema_version = 1
 
-[hooks]
-enabled = true
+[hook_settings]
 end_delay_ms = 2500
 command_timeout_ms = 3000
+
+[[hooks]]
+id = "trace-hook"
+name = "Trace Hook"
 on_start = ["echo started >> '{trace}'"]
 on_end = ["echo ended >> '{trace}'"]
+
+[presets.default]
+name = "Default"
+hooks = ["trace-hook"]
 "#,
         trace = trace_file.display()
     );
