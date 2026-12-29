@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+optiscaler-net = ["dep:ureq", "dep:sevenz-rust2", "dep:zip"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -12,6 +16,10 @@ thiserror.workspace = true
 dirs.workspace = true
 libc.workspace = true
 chrono.workspace = true
+sha2.workspace = true
+ureq = { workspace = true, optional = true }
+sevenz-rust2 = { workspace = true, optional = true }
+zip = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

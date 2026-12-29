@@ -7,9 +7,10 @@ use std::process::Command;
 use chrono::Local;
 
 use crate::config::{
-    Config, HookOverrideMode, OptionDef, OptionKind, OverrideValue, Slot, atomic_write,
+    Config, DEFAULT_PRESET_ID, OptionDef, OptionKind, OverrideValue, Slot, atomic_write,
 };
 use crate::error::{GamerunError, Result};
+use crate::optiscaler::{ResolvedOptiScalerConfig, merge_winedlloverrides};
 
 pub const DEFAULT_MONITOR_HZ: &str = "60";
 pub const MAX_LOG_ENTRIES: usize = 20;
@@ -53,10 +54,12 @@ pub struct ParsedCli {
     pub config_path: Option<PathBuf>,
     pub env_overrides: Vec<(String, String)>,
     pub list_options: bool,
+    pub list_hooks: bool,
     pub list_presets: bool,
     pub show_help: bool,
     pub show_version: bool,
     pub dynamic_overrides: BTreeMap<String, OverrideValue>,
+    pub hook_overrides: BTreeMap<String, bool>,
     pub game_cmd: Vec<String>,
 }
 
@@ -101,6 +104,20 @@ pub fn parse_cli_args(args: &[String], config: &Config) -> Result<ParsedCli> {
     // Choice option-level flag -> option_id (accepts value `--flag <choice_id>` or `--flag=<choice_id>`)
     let mut flag_actions: HashMap<String, (String, OverrideValue)> = HashMap::new();
     let mut choice_value_flags: HashMap<String, String> = HashMap::new();
+    let mut hook_flag_actions: HashMap<String, (String, bool)> = HashMap::new();
+
+    for hook in &config.hooks {
+        if let Some(flag) = hook
+            .cli_flag
+            .as_deref()
+            .map(str::trim)
+            .filter(|f| !f.is_empty())
+        {
+            let clean = flag.trim_start_matches('-');
+            hook_flag_actions.insert(format!("--{clean}"), (hook.id.clone(), true));
+            hook_flag_actions.insert(format!("--no-{clean}"), (hook.id.clone(), false));
+        }
+    }
 
     for opt in &config.options {
         match opt.kind {
@@ -181,6 +198,10 @@ pub fn parse_cli_args(args: &[String], config: &Config) -> Result<ParsedCli> {
                 parsed.list_options = true;
                 i += 1;
             }
+            "--list-hooks" => {
+                parsed.list_hooks = true;
+                i += 1;
+            }
             "--list-presets" => {
                 parsed.list_presets = true;
                 i += 1;
@@ -240,6 +261,9 @@ pub fn parse_cli_args(args: &[String], config: &Config) -> Result<ParsedCli> {
                     parsed
                         .dynamic_overrides
                         .insert(opt_id.clone(), value.clone());
+                    i += 1;
+                } else if let Some((hook_id, enabled)) = hook_flag_actions.get(arg) {
+                    parsed.hook_overrides.insert(hook_id.clone(), *enabled);
                     i += 1;
                 } else if let Some(opt_id) = choice_value_flags.get(arg) {
                     let val = next_arg(args, &mut i, arg)?;
@@ -312,7 +336,6 @@ fn validate_choice_id(config: &Config, opt_id: &str, choice_id: &str) -> Result<
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolutionSource {
-    Global,
     Preset(String),
     GameOverride,
     CliFlag,
@@ -323,7 +346,6 @@ pub enum ResolutionSource {
 impl ResolutionSource {
     pub fn display_label(&self) -> String {
         match self {
-            Self::Global => "Global".to_string(),
             Self::Preset(id) => format!("Preset ({id})"),
             Self::GameOverride => "Game Override".to_string(),
             Self::CliFlag => "CLI Flag".to_string(),
@@ -340,7 +362,15 @@ pub struct ResolvedOption {
     pub source: ResolutionSource,
     pub pre_session_value: OverrideValue,
     pub pre_session_source: ResolutionSource,
-    pub active_in_session: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedHook {
+    pub hook_id: String,
+    pub enabled: bool,
+    pub source: ResolutionSource,
+    pub pre_session_enabled: bool,
+    pub pre_session_source: ResolutionSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -405,16 +435,18 @@ impl ResolvedHooks {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedCommand {
-    pub session: String,
+    pub session: Option<String>,
     pub game_key: Option<String>,
-    pub preset_id: Option<String>,
+    pub preset_id: String,
     pub resolved_options: Vec<ResolvedOption>,
+    pub resolved_hooks: Vec<ResolvedHook>,
     pub merged_env: BTreeMap<String, String>,
     pub uses_env_wrapper: bool,
     pub process_env: BTreeMap<String, String>,
     pub argv: Vec<String>,
     pub wrapper_executables: Vec<WrapperExecutable>,
     pub hooks: ResolvedHooks,
+    pub optiscaler: Option<ResolvedOptiScalerConfig>,
 }
 
 impl ResolvedCommand {
@@ -435,15 +467,15 @@ impl ResolvedCommand {
 
     pub fn format_summary(&self) -> String {
         let mut out = String::new();
-        out.push_str(&format!("Session:  {}\n", self.session));
+        out.push_str(&format!(
+            "Session:  {}\n",
+            self.session.as_deref().unwrap_or("(default)")
+        ));
         out.push_str(&format!(
             "Game:     {}\n",
             self.game_key.as_deref().unwrap_or("(none)")
         ));
-        out.push_str(&format!(
-            "Preset:   {}\n",
-            self.preset_id.as_deref().unwrap_or("(none)")
-        ));
+        out.push_str(&format!("Preset:   {}\n", self.preset_id));
         out.push_str("Options:\n");
         if self.resolved_options.is_empty() {
             out.push_str("  (none)\n");
@@ -453,17 +485,11 @@ impl ResolvedCommand {
                     OverrideValue::Bool(b) => b.to_string(),
                     OverrideValue::Choice(c) => c.clone(),
                 };
-                let inactive = if opt.active_in_session {
-                    ""
-                } else {
-                    " [inactive in session]"
-                };
                 out.push_str(&format!(
-                    "  {} = {} [{}]{}\n",
+                    "  {} = {} [{}]\n",
                     opt.option_id,
                     val_str,
-                    opt.source.display_label(),
-                    inactive
+                    opt.source.display_label()
                 ));
             }
         }
@@ -497,6 +523,17 @@ impl ResolvedCommand {
             for cmd in &self.hooks.on_end {
                 out.push_str(&format!("  [on_end]   {cmd}\n"));
             }
+        }
+        if let Some(opti) = &self.optiscaler {
+            out.push_str(&format!(
+                "OptiScaler: enabled (channel={}, version={}, injection={}, fsr4={}:{}, fg={})\n",
+                opti.channel.as_str(),
+                opti.version,
+                opti.injection_dll,
+                opti.fsr4_variant.as_str(),
+                opti.fsr4_version,
+                opti.frame_gen.summary_label()
+            ));
         }
         out
     }
@@ -553,6 +590,7 @@ pub struct ResolveRequest {
     pub no_session_rules: bool,
     pub no_hooks: bool,
     pub dynamic_overrides: BTreeMap<String, OverrideValue>,
+    pub hook_overrides: BTreeMap<String, bool>,
     pub env_overrides: Vec<(String, String)>,
     pub game_cmd: Vec<String>,
 }
@@ -567,20 +605,47 @@ impl From<&ParsedCli> for ResolveRequest {
             no_session_rules: cli.no_session_rules,
             no_hooks: cli.no_hooks,
             dynamic_overrides: cli.dynamic_overrides.clone(),
+            hook_overrides: cli.hook_overrides.clone(),
             env_overrides: cli.env_overrides.clone(),
             game_cmd: cli.game_cmd.clone(),
         }
     }
 }
 
-pub fn detect_session(session_override: Option<&str>, ctx: &RuntimeContext) -> String {
+pub fn detect_session(session_override: Option<&str>, ctx: &RuntimeContext) -> Option<String> {
     if let Some(s) = session_override.map(str::trim).filter(|s| !s.is_empty()) {
-        return s.to_string();
+        return Some(s.to_string());
     }
-    if ctx.env_non_empty("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
-        return "hyprland".to_string();
+    if is_steamos_session(ctx) {
+        return Some(crate::config::STEAMOS_SESSION_ID.to_string());
     }
-    "steamos".to_string()
+    None
+}
+
+fn is_steamos_session(ctx: &RuntimeContext) -> bool {
+    if ctx.env_non_empty("GAMESCOPE_WAYLAND_DISPLAY").is_some() {
+        return true;
+    }
+    if ctx
+        .env_non_empty("STEAM_GAMEPADUI")
+        .or_else(|| ctx.env_non_empty("SteamGamepadUI"))
+        .is_some_and(|v| v != "0" && !v.eq_ignore_ascii_case("false"))
+    {
+        return true;
+    }
+    for var in [
+        "XDG_CURRENT_DESKTOP",
+        "XDG_SESSION_DESKTOP",
+        "DESKTOP_SESSION",
+    ] {
+        if let Some(val) = ctx.env_non_empty(var) {
+            let lower = val.to_ascii_lowercase();
+            if lower.contains("gamescope") || lower.contains("steamos") {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub fn detect_game_key(
@@ -627,30 +692,26 @@ pub fn resolve_command(
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .or_else(|| game_cfg.and_then(|g| g.effective_preset()))
-        .or_else(|| config.defaults.effective_preset())
-        .map(ToOwned::to_owned);
-    let preset_cfg = preset_id.as_deref().and_then(|id| config.presets.get(id));
+        .unwrap_or(DEFAULT_PRESET_ID)
+        .to_string();
+    let preset_cfg = config.presets.get(&preset_id);
 
     let session_rule = if req.no_session_rules {
         None
     } else {
-        config.session_rules.get(&session)
+        session.as_deref().and_then(|s| config.session_rules.get(s))
     };
 
-    // Step 1-5: Resolve each option value and track source.
+    // Step 1-4: Resolve each option value (Preset -> Game Override -> CLI Flag -> Session Rule).
     let mut resolved_options: Vec<ResolvedOption> = Vec::with_capacity(config.options.len());
     let mut resolved_by_id: HashMap<String, OverrideValue> = HashMap::new();
 
     for opt in &config.options {
-        let mut value = opt.global_default.clone();
-        let mut source = ResolutionSource::Global;
-
-        if let (Some(pid), Some(preset)) = (preset_id.as_deref(), preset_cfg)
-            && let Some(v) = preset.overrides.get(&opt.id)
-        {
-            value = v.clone();
-            source = ResolutionSource::Preset(pid.to_string());
-        }
+        let mut value = preset_cfg
+            .and_then(|preset| preset.overrides.get(&opt.id))
+            .cloned()
+            .unwrap_or_else(|| opt.unset_value());
+        let mut source = ResolutionSource::Preset(preset_id.clone());
 
         if let Some(game) = game_cfg
             && let Some(v) = game.overrides.get(&opt.id)
@@ -667,10 +728,10 @@ pub fn resolve_command(
         let pre_session_value = value.clone();
         let pre_session_source = source.clone();
 
-        if let Some(rule) = session_rule {
+        if let (Some(sess), Some(rule)) = (session.as_deref(), session_rule) {
             if let Some(forced) = rule.force.get(&opt.id) {
                 value = forced.clone();
-                source = ResolutionSource::SessionForce(session.clone());
+                source = ResolutionSource::SessionForce(sess.to_string());
             }
             if let Some(remap_map) = rule.remap.get(&opt.id)
                 && let OverrideValue::Choice(cur) = &value
@@ -679,13 +740,12 @@ pub fn resolve_command(
                 let from = cur.clone();
                 value = OverrideValue::Choice(mapped.clone());
                 source = ResolutionSource::SessionRemap {
-                    session: session.clone(),
+                    session: sess.to_string(),
                     from,
                 };
             }
         }
 
-        let active_in_session = opt.matches_session(&session);
         resolved_by_id.insert(opt.id.clone(), value.clone());
         resolved_options.push(ResolvedOption {
             option_id: opt.id.clone(),
@@ -693,17 +753,12 @@ pub fn resolve_command(
             source,
             pre_session_value,
             pre_session_source,
-            active_in_session,
         });
     }
 
-    // Collect active options filtered by when_session, sorted stably by (priority ASC, definition_index ASC).
-    let mut active_indexed: Vec<(usize, &OptionDef)> = config
-        .options
-        .iter()
-        .enumerate()
-        .filter(|(_, opt)| opt.matches_session(&session))
-        .collect();
+    // Sort options stably by (priority ASC, definition_index ASC).
+    let mut active_indexed: Vec<(usize, &OptionDef)> =
+        config.options.iter().enumerate().collect();
     active_indexed.sort_by_key(|(idx, opt)| (opt.priority, *idx));
 
     // Collect injected_args grouped by target option id (preserving (priority ASC, definition_index ASC)).
@@ -802,7 +857,7 @@ pub fn resolve_command(
     let mut slot_game_args: Vec<String> = Vec::new();
     let mut wrapper_executables: Vec<WrapperExecutable> = Vec::new();
 
-    let mut merged_env: BTreeMap<String, String> = config.defaults.base_env.clone();
+    let mut merged_env: BTreeMap<String, String> = BTreeMap::new();
 
     for (_, opt) in &active_indexed {
         let Some(val) = resolved_by_id.get(&opt.id) else {
@@ -838,10 +893,8 @@ pub fn resolve_command(
             && !raw_args.is_empty()
         {
             let expanded = expand_option_tokens(&opt.id, raw_args);
-            if matches!(
-                slot,
-                Slot::OuterWrapper | Slot::PreEnvWrapper | Slot::InnerWrapper
-            ) && let Some(first) = expanded.first()
+            if matches!(slot, Slot::Global | Slot::Outer | Slot::Inner)
+                && let Some(first) = expanded.first()
                 && !first.is_empty()
                 && !first.starts_with('-')
             {
@@ -851,10 +904,10 @@ pub fn resolve_command(
                 });
             }
             match slot {
-                Slot::OuterWrapper => slot_outer.extend(expanded),
-                Slot::PreEnvWrapper => slot_pre_env.extend(expanded),
+                Slot::Global => slot_outer.extend(expanded),
+                Slot::Outer => slot_pre_env.extend(expanded),
                 Slot::Env => {}
-                Slot::InnerWrapper => slot_inner.extend(expanded),
+                Slot::Inner => slot_inner.extend(expanded),
                 Slot::GameArgs => slot_game_args.extend(expanded),
             }
         }
@@ -931,14 +984,28 @@ pub fn resolve_command(
         merged_env.insert(k.clone(), v.clone());
     }
 
+    // Resolve OptiScaler per-game settings and merge required WINEDLLOVERRIDES.
+    let optiscaler = game_cfg
+        .and_then(|g| g.optiscaler.as_ref())
+        .filter(|o| o.enabled)
+        .map(|o| ResolvedOptiScalerConfig::resolve(&config.optiscaler, o));
+    if let Some(opti) = &optiscaler {
+        let additions = opti.required_winedlloverrides();
+        if !additions.is_empty() {
+            let existing = merged_env.get("WINEDLLOVERRIDES").map(String::as_str);
+            let merged = merge_winedlloverrides(existing, &additions);
+            merged_env.insert("WINEDLLOVERRIDES".to_string(), merged);
+        }
+    }
+
     // Assemble final 5-slot argv.
     let has_pre_env_stage = !slot_outer.is_empty() || !slot_pre_env.is_empty();
     let uses_env_wrapper = has_pre_env_stage && !merged_env.is_empty();
 
     let mut argv: Vec<String> = Vec::new();
-    // 1. outer_wrapper
+    // 1. global wrapper
     argv.extend(slot_outer);
-    // 2. pre_env_wrapper
+    // 2. outer wrapper
     argv.extend(slot_pre_env);
     // 3. env boundary
     let process_env = if uses_env_wrapper {
@@ -950,20 +1017,23 @@ pub fn resolve_command(
     } else {
         merged_env.clone()
     };
-    // 4. inner_wrapper
+    // 4. inner wrapper
     argv.extend(slot_inner);
     // 5. game_cmd + game_args
     argv.extend(req.game_cmd.iter().cloned());
     argv.extend(slot_game_args);
 
-    // Resolve lifecycle hooks (Global [hooks] -> [session_rules.<session>.hooks] -> [presets.<id>.hooks]).
-    let hooks = resolve_hooks(
+    // Resolve lifecycle hooks from the hook catalog (Preset -> Game Override -> CLI Flag -> Session Rule).
+    let (resolved_hooks, hooks) = resolve_hooks(
         config,
-        session_rule,
+        &preset_id,
         preset_cfg,
+        game_cfg,
+        &req.hook_overrides,
+        session_rule,
         req.no_hooks,
         &home,
-        &session,
+        session.as_deref(),
         game_key.as_deref(),
     );
 
@@ -972,91 +1042,40 @@ pub fn resolve_command(
         game_key,
         preset_id,
         resolved_options,
+        resolved_hooks,
         merged_env,
         uses_env_wrapper,
         process_env,
         argv,
         wrapper_executables,
         hooks,
+        optiscaler,
     }
 }
 
-fn apply_hooks_override(
-    ov: &crate::config::HooksOverride,
-    enabled: &mut bool,
-    end_delay_ms: &mut u64,
-    on_start: &mut Vec<String>,
-    on_end: &mut Vec<String>,
-) {
-    if let Some(e) = ov.enabled {
-        *enabled = e;
-    }
-    if let Some(d) = ov.end_delay_ms {
-        *end_delay_ms = d;
-    }
-    match ov.mode {
-        HookOverrideMode::Append => {
-            on_start.extend(ov.on_start.iter().cloned());
-            on_end.extend(ov.on_end.iter().cloned());
-        }
-        HookOverrideMode::Replace => {
-            *on_start = ov.on_start.clone();
-            *on_end = ov.on_end.clone();
-        }
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn resolve_hooks(
     config: &Config,
-    session_rule: Option<&crate::config::SessionRule>,
+    preset_id: &str,
     preset_cfg: Option<&crate::config::PresetConfig>,
+    game_cfg: Option<&crate::config::GameConfig>,
+    cli_hook_overrides: &BTreeMap<String, bool>,
+    session_rule: Option<&crate::config::SessionRule>,
     no_hooks: bool,
     home: &str,
-    session: &str,
+    session: Option<&str>,
     game_key: Option<&str>,
-) -> ResolvedHooks {
-    if no_hooks {
-        return ResolvedHooks::default();
-    }
+) -> (Vec<ResolvedHook>, ResolvedHooks) {
+    let mut indexed: Vec<(usize, &crate::config::HookDef)> =
+        config.hooks.iter().enumerate().collect();
+    indexed.sort_by_key(|(idx, h)| (h.priority, *idx));
 
-    let mut enabled = config.hooks.enabled;
-    let mut end_delay_ms = config.hooks.end_delay_ms;
-    let command_timeout_ms = config.hooks.command_timeout_ms.max(100);
-    let mut on_start = config.hooks.on_start.clone();
-    let mut on_end = config.hooks.on_end.clone();
-
-    if let Some(sh) = session_rule.and_then(|r| r.hooks.as_ref()) {
-        apply_hooks_override(
-            sh,
-            &mut enabled,
-            &mut end_delay_ms,
-            &mut on_start,
-            &mut on_end,
-        );
-    }
-
-    if let Some(ph) = preset_cfg.and_then(|p| p.hooks.as_ref()) {
-        apply_hooks_override(
-            ph,
-            &mut enabled,
-            &mut end_delay_ms,
-            &mut on_start,
-            &mut on_end,
-        );
-    }
-
-    if !enabled {
-        return ResolvedHooks {
-            enabled: false,
-            end_delay_ms,
-            command_timeout_ms,
-            on_start: Vec::new(),
-            on_end: Vec::new(),
-        };
-    }
-
+    let end_delay_ms = config.hook_settings.end_delay_ms;
+    let command_timeout_ms = config.hook_settings.command_timeout_ms.max(100);
     let game_str = game_key.unwrap_or("");
-    let expand_hook = |cmd: String| -> Option<String> {
+    let session_str = session.unwrap_or("");
+
+    let expand_hook = |cmd: &str| -> Option<String> {
         let trimmed = cmd.trim();
         if trimmed.is_empty() {
             return None;
@@ -1064,18 +1083,73 @@ fn resolve_hooks(
         Some(
             trimmed
                 .replace("{home}", home)
-                .replace("{session}", session)
+                .replace("{session}", session_str)
                 .replace("{game}", game_str),
         )
     };
 
-    ResolvedHooks {
-        enabled: true,
-        end_delay_ms,
-        command_timeout_ms,
-        on_start: on_start.into_iter().filter_map(expand_hook).collect(),
-        on_end: on_end.into_iter().filter_map(expand_hook).collect(),
+    let mut resolved_hooks = Vec::with_capacity(indexed.len());
+    let mut on_start = Vec::new();
+    let mut on_end = Vec::new();
+
+    for (_, hook) in indexed {
+        let mut enabled = preset_cfg.is_some_and(|p| p.is_hook_enabled(&hook.id));
+        let mut source = ResolutionSource::Preset(preset_id.to_string());
+
+        if let Some(g_en) = game_cfg.and_then(|g| g.hook_overrides.get(&hook.id)) {
+            enabled = *g_en;
+            source = ResolutionSource::GameOverride;
+        }
+
+        if let Some(c_en) = cli_hook_overrides.get(&hook.id) {
+            enabled = *c_en;
+            source = ResolutionSource::CliFlag;
+        }
+
+        let pre_session_enabled = enabled;
+        let pre_session_source = source.clone();
+
+        if let (Some(sess), Some(forced)) = (
+            session,
+            session_rule.and_then(|r| r.force_hooks.get(&hook.id)),
+        ) {
+            enabled = *forced;
+            source = ResolutionSource::SessionForce(sess.to_string());
+        }
+
+        if !no_hooks && enabled {
+            on_start.extend(hook.on_start.iter().filter_map(|c| expand_hook(c)));
+            on_end.extend(hook.on_end.iter().filter_map(|c| expand_hook(c)));
+        }
+
+        resolved_hooks.push(ResolvedHook {
+            hook_id: hook.id.clone(),
+            enabled,
+            source,
+            pre_session_enabled,
+            pre_session_source,
+        });
     }
+
+    let hooks = if no_hooks || (on_start.is_empty() && on_end.is_empty()) {
+        ResolvedHooks {
+            enabled: false,
+            end_delay_ms,
+            command_timeout_ms,
+            on_start: Vec::new(),
+            on_end: Vec::new(),
+        }
+    } else {
+        ResolvedHooks {
+            enabled: true,
+            end_delay_ms,
+            command_timeout_ms,
+            on_start,
+            on_end,
+        }
+    };
+
+    (resolved_hooks, hooks)
 }
 
 pub fn detect_hyprland_monitor_hz() -> Option<u32> {

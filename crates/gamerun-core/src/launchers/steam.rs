@@ -215,27 +215,102 @@ pub fn apply_gamerun_launch_options_unchecked(
 
 pub fn find_cover_art(steam_root: &Path, app_id: &str) -> Option<PathBuf> {
     let cache = steam_root.join("appcache/librarycache");
-    let direct_candidates = [
-        cache.join(format!("{app_id}_header.jpg")),
-        cache.join(app_id).join("header.jpg"),
-        cache.join(format!("{app_id}_library_600x900.jpg")),
-        cache.join(app_id).join("library_600x900.jpg"),
+    let preferred_names = [
+        "header.jpg",
+        "library_hero.jpg",
+        "library_capsule.jpg",
+        "library_600x900.jpg",
     ];
-    for c in direct_candidates {
-        if c.is_file() {
-            return Some(c);
+
+    // 1. Direct files under `librarycache/` or `librarycache/<appid>/`
+    for name in preferred_names {
+        let flat = cache.join(format!("{app_id}_{name}"));
+        if flat.is_file() {
+            return Some(flat);
+        }
+        let nested = cache.join(app_id).join(name);
+        if nested.is_file() {
+            return Some(nested);
         }
     }
-    // Newer Steam client sometimes nests cover art inside `appcache/librarycache/<appid>/<hash>/header.jpg`.
+
+    // 2. Newer Steam clients nest assets under `librarycache/<appid>/<hash>/...`
+    // and may also use localized names like `header_english.jpg` or `library_capsule_2x.jpg`.
     let app_dir = cache.join(app_id);
-    if let Ok(entries) = fs::read_dir(&app_dir) {
-        for entry in entries.flatten() {
-            let candidate = entry.path().join("header.jpg");
-            if candidate.is_file() {
-                return Some(candidate);
+    if app_dir.is_dir() {
+        let mut subdirs = Vec::new();
+        let mut fallback_images = Vec::new();
+
+        if let Ok(entries) = fs::read_dir(&app_dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    subdirs.push(p);
+                } else if p.is_file() {
+                    fallback_images.push(p);
+                }
             }
         }
+
+        for name in preferred_names {
+            for sub in &subdirs {
+                let candidate = sub.join(name);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+
+        for sub in &subdirs {
+            if let Ok(entries) = fs::read_dir(sub) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.is_file() {
+                        fallback_images.push(p);
+                    }
+                }
+            }
+        }
+
+        // Score any remaining images (prefer header > hero > capsule > 600x900, avoid logos/icons).
+        let mut best: Option<(i32, PathBuf)> = None;
+        for p in fallback_images {
+            let Some(fname) = p.file_name().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            let lower = fname.to_ascii_lowercase();
+            if !(lower.ends_with(".jpg")
+                || lower.ends_with(".jpeg")
+                || lower.ends_with(".png")
+                || lower.ends_with(".webp"))
+            {
+                continue;
+            }
+            if lower.contains("logo") || lower.contains("_blur") {
+                continue;
+            }
+            let score = if lower.contains("header") {
+                40
+            } else if lower.contains("hero") {
+                30
+            } else if lower.contains("capsule") {
+                25
+            } else if lower.contains("600x900") {
+                20
+            } else if lower.contains("icon") {
+                5
+            } else {
+                10
+            };
+            if best.as_ref().is_none_or(|(bs, _)| score > *bs) {
+                best = Some((score, p));
+            }
+        }
+        if let Some((_, p)) = best {
+            return Some(p);
+        }
     }
+
     None
 }
 

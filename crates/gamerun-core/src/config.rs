@@ -6,8 +6,12 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{GamerunError, Result};
+use crate::optiscaler::{OptiScalerGameConfig, OptiScalerGlobalConfig};
 
 pub const SCHEMA_VERSION: u32 = 1;
+pub const DEFAULT_PRESET_ID: &str = "default";
+pub const DEFAULT_PRESET_NAME: &str = "Default";
+pub const STEAMOS_SESSION_ID: &str = "steamos";
 
 fn default_schema_version() -> u32 {
     SCHEMA_VERSION
@@ -53,38 +57,38 @@ pub enum OptionKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Slot {
-    OuterWrapper,
-    PreEnvWrapper,
+    Global,
+    Outer,
     Env,
-    InnerWrapper,
+    Inner,
     GameArgs,
 }
 
 impl Slot {
     pub const ALL: [Slot; 5] = [
-        Slot::OuterWrapper,
-        Slot::PreEnvWrapper,
+        Slot::Global,
+        Slot::Outer,
         Slot::Env,
-        Slot::InnerWrapper,
+        Slot::Inner,
         Slot::GameArgs,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Slot::OuterWrapper => "outer_wrapper",
-            Slot::PreEnvWrapper => "pre_env_wrapper",
+            Slot::Global => "global",
+            Slot::Outer => "outer",
             Slot::Env => "env",
-            Slot::InnerWrapper => "inner_wrapper",
+            Slot::Inner => "inner",
             Slot::GameArgs => "game_args",
         }
     }
 
     pub fn display_name(self) -> &'static str {
         match self {
-            Slot::OuterWrapper => "Outer Wrapper",
-            Slot::PreEnvWrapper => "Pre-Env Wrapper",
+            Slot::Global => "Global",
+            Slot::Outer => "Outer",
             Slot::Env => "Environment Variables",
-            Slot::InnerWrapper => "Inner Wrapper",
+            Slot::Inner => "Inner",
             Slot::GameArgs => "Game Arguments",
         }
     }
@@ -127,8 +131,6 @@ pub struct OptionDef {
     pub kind: OptionKind,
     #[serde(default)]
     pub priority: i32,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub when_session: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cli_flag: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -137,8 +139,6 @@ pub struct OptionDef {
     pub on_args: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub off_args: Vec<String>,
-    #[serde(default)]
-    pub global_default: OverrideValue,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub on_env: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -150,8 +150,17 @@ pub struct OptionDef {
 }
 
 impl OptionDef {
-    pub fn matches_session(&self, session: &str) -> bool {
-        self.when_session.is_empty() || self.when_session.iter().any(|s| s == session)
+    /// Neutral value when an option is not explicitly configured in a preset.
+    pub fn unset_value(&self) -> OverrideValue {
+        match self.kind {
+            OptionKind::Toggle => OverrideValue::Bool(false),
+            OptionKind::Choice => OverrideValue::Choice(
+                self.choices
+                    .first()
+                    .map(|c| c.id.clone())
+                    .unwrap_or_default(),
+            ),
+        }
     }
 
     pub fn new_toggle(
@@ -166,12 +175,10 @@ impl OptionDef {
             description: None,
             kind: OptionKind::Toggle,
             priority: 10,
-            when_session: Vec::new(),
             cli_flag: None,
             slot: None,
             on_args: Vec::new(),
             off_args: Vec::new(),
-            global_default: OverrideValue::Bool(false),
             on_env: BTreeMap::new(),
             off_env: BTreeMap::new(),
             inject_args: None,
@@ -191,12 +198,10 @@ impl OptionDef {
             description: None,
             kind: OptionKind::Choice,
             priority: 10,
-            when_session: Vec::new(),
             cli_flag: None,
             slot: None,
             on_args: Vec::new(),
             off_args: Vec::new(),
-            global_default: OverrideValue::Choice("off".to_string()),
             on_env: BTreeMap::new(),
             off_env: BTreeMap::new(),
             inject_args: None,
@@ -245,28 +250,7 @@ impl PathsConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct DefaultsConfig {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub preset: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub base_env: BTreeMap<String, String>,
-}
-
-impl DefaultsConfig {
-    pub fn effective_preset(&self) -> Option<&str> {
-        self.preset
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    }
-}
-
 pub const DEFAULT_HOOK_TIMEOUT_MS: u64 = 5_000;
-
-fn default_true() -> bool {
-    true
-}
 
 fn default_hook_timeout_ms() -> u64 {
     DEFAULT_HOOK_TIMEOUT_MS
@@ -280,10 +264,9 @@ fn is_zero(v: &u64) -> bool {
     *v == 0
 }
 
+/// Global execution timing and safety limits for lifecycle hooks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct HooksConfig {
-    #[serde(default = "default_true")]
-    pub enabled: bool,
+pub struct HookSettings {
     #[serde(default, skip_serializing_if = "is_zero")]
     pub end_delay_ms: u64,
     #[serde(
@@ -291,71 +274,51 @@ pub struct HooksConfig {
         skip_serializing_if = "is_default_hook_timeout"
     )]
     pub command_timeout_ms: u64,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub on_start: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub on_end: Vec<String>,
 }
 
-impl Default for HooksConfig {
+impl Default for HookSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
             end_delay_ms: 0,
             command_timeout_ms: DEFAULT_HOOK_TIMEOUT_MS,
-            on_start: Vec::new(),
-            on_end: Vec::new(),
         }
     }
 }
 
-impl HooksConfig {
-    pub fn is_empty(&self) -> bool {
-        self.enabled
-            && self.end_delay_ms == 0
-            && self.command_timeout_ms == DEFAULT_HOOK_TIMEOUT_MS
-            && self.on_start.is_empty()
-            && self.on_end.is_empty()
+impl HookSettings {
+    pub fn is_default(&self) -> bool {
+        self.end_delay_ms == 0 && self.command_timeout_ms == DEFAULT_HOOK_TIMEOUT_MS
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum HookOverrideMode {
-    #[default]
-    Append,
-    Replace,
-}
-
-impl HookOverrideMode {
-    pub fn is_append(&self) -> bool {
-        *self == Self::Append
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct HooksOverride {
+/// Reusable lifecycle hook definition (toggled per preset and optionally overridden per game).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HookDef {
+    pub id: String,
+    pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub enabled: Option<bool>,
-    #[serde(default, skip_serializing_if = "HookOverrideMode::is_append")]
-    pub mode: HookOverrideMode,
+    pub description: Option<String>,
+    #[serde(default)]
+    pub priority: i32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub end_delay_ms: Option<u64>,
+    pub cli_flag: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_start: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub on_end: Vec<String>,
 }
 
-pub type SessionHooksOverride = HooksOverride;
-
-impl HooksOverride {
-    pub fn is_empty(&self) -> bool {
-        self.enabled.is_none()
-            && self.mode == HookOverrideMode::Append
-            && self.end_delay_ms.is_none()
-            && self.on_start.is_empty()
-            && self.on_end.is_empty()
+impl HookDef {
+    pub fn new(id: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            description: None,
+            priority: 10,
+            cli_flag: None,
+            on_start: Vec::new(),
+            on_end: Vec::new(),
+        }
     }
 }
 
@@ -365,27 +328,58 @@ pub struct SessionRule {
     pub force: BTreeMap<String, OverrideValue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub remap: BTreeMap<String, BTreeMap<String, String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hooks: Option<SessionHooksOverride>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub force_hooks: BTreeMap<String, bool>,
 }
 
+impl SessionRule {
+    pub fn is_empty(&self) -> bool {
+        self.force.is_empty() && self.remap.is_empty() && self.force_hooks.is_empty()
+    }
+}
+
+/// Launch profile. Scalar & array fields MUST precede map fields for TOML serialization.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub struct PresetConfig {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_outer_wrappers: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_inner_wrappers: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_game_args: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub overrides: BTreeMap<String, OverrideValue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_env: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hooks: Option<HooksOverride>,
+}
+
+impl PresetConfig {
+    pub fn new_default() -> Self {
+        Self {
+            name: DEFAULT_PRESET_NAME.to_string(),
+            ..Default::default()
+        }
+    }
+
+    pub fn is_hook_enabled(&self, hook_id: &str) -> bool {
+        self.hooks.iter().any(|h| h == hook_id)
+    }
+
+    pub fn set_hook_enabled(&mut self, hook_id: &str, enabled: bool) {
+        if enabled {
+            if !self.is_hook_enabled(hook_id) {
+                self.hooks.push(hook_id.to_string());
+                self.hooks.sort();
+            }
+        } else {
+            self.hooks.retain(|h| h != hook_id);
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -394,16 +388,23 @@ pub struct GameConfig {
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preset: Option<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_outer_wrappers: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_inner_wrappers: Vec<String>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub custom_game_args: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub overrides: BTreeMap<String, OverrideValue>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub hook_overrides: BTreeMap<String, bool>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub custom_env: BTreeMap<String, String>,
+    #[serde(
+        default,
+        skip_serializing_if = "OptiScalerGameConfig::is_none_or_empty"
+    )]
+    pub optiscaler: Option<OptiScalerGameConfig>,
 }
 
 impl GameConfig {
@@ -421,12 +422,15 @@ impl GameConfig {
             && self.custom_inner_wrappers.is_empty()
             && self.custom_game_args.is_empty()
             && self.overrides.is_empty()
+            && self.hook_overrides.is_empty()
             && self.custom_env.is_empty()
+            && OptiScalerGameConfig::is_none_or_empty(&self.optiscaler)
     }
 
+    /// Counts per-game single overrides (excluding assigned preset and OptiScaler toggle).
     pub fn override_count(&self) -> usize {
         self.overrides.len()
-            + usize::from(self.effective_preset().is_some())
+            + self.hook_overrides.len()
             + self.custom_env.len()
             + self.custom_outer_wrappers.len()
             + self.custom_inner_wrappers.len()
@@ -440,14 +444,16 @@ pub struct Config {
     pub schema_version: u32,
     #[serde(default, skip_serializing_if = "PathsConfig::is_empty")]
     pub paths: PathsConfig,
-    #[serde(default)]
-    pub defaults: DefaultsConfig,
-    #[serde(default, skip_serializing_if = "HooksConfig::is_empty")]
-    pub hooks: HooksConfig,
+    #[serde(default, skip_serializing_if = "HookSettings::is_default")]
+    pub hook_settings: HookSettings,
+    #[serde(default, skip_serializing_if = "OptiScalerGlobalConfig::is_default")]
+    pub optiscaler: OptiScalerGlobalConfig,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub session_rules: BTreeMap<String, SessionRule>,
     #[serde(default)]
     pub options: Vec<OptionDef>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hooks: Vec<HookDef>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub presets: BTreeMap<String, PresetConfig>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -474,23 +480,80 @@ impl OptionReferenceCounts {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HookReferenceCounts {
+    pub presets: usize,
+    pub games: usize,
+    pub session_rules: usize,
+}
+
+impl HookReferenceCounts {
+    pub fn total(&self) -> usize {
+        self.presets + self.games + self.session_rules
+    }
+}
+
 impl Config {
-    /// Clean empty valid config (`schema_version = 1`, zero hard-coded options/presets/games).
+    /// Clean empty valid config (`schema_version = 1`, zero hard-coded options/hooks/games,
+    /// with the mandatory `default` preset).
     pub fn empty() -> Self {
+        let mut presets = BTreeMap::new();
+        presets.insert(DEFAULT_PRESET_ID.to_string(), PresetConfig::new_default());
         Self {
             schema_version: SCHEMA_VERSION,
             paths: PathsConfig::default(),
-            defaults: DefaultsConfig::default(),
-            hooks: HooksConfig::default(),
+            hook_settings: HookSettings::default(),
+            optiscaler: OptiScalerGlobalConfig::default(),
             session_rules: BTreeMap::new(),
             options: Vec::new(),
-            presets: BTreeMap::new(),
+            hooks: Vec::new(),
+            presets,
             games: BTreeMap::new(),
         }
     }
 
+    /// Guarantees the mandatory `default` preset always exists.
+    pub fn ensure_default_preset(&mut self) {
+        self.presets
+            .entry(DEFAULT_PRESET_ID.to_string())
+            .or_insert_with(PresetConfig::new_default);
+    }
+
+    /// Returns preset IDs in UI display order (`default` first, then remaining IDs alphabetically).
+    pub fn ordered_preset_ids(&self) -> Vec<String> {
+        let mut ids = Vec::with_capacity(self.presets.len());
+        if self.presets.contains_key(DEFAULT_PRESET_ID) {
+            ids.push(DEFAULT_PRESET_ID.to_string());
+        }
+        for id in self.presets.keys() {
+            if id != DEFAULT_PRESET_ID {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Returns session IDs in UI display order (`steamos` always first, then custom sessions alphabetically).
+    pub fn ordered_session_ids(&self) -> Vec<String> {
+        let mut ids = vec![STEAMOS_SESSION_ID.to_string()];
+        for id in self.session_rules.keys() {
+            if id != STEAMOS_SESSION_ID {
+                ids.push(id.clone());
+            }
+        }
+        ids
+    }
+
+    /// Removes a custom session rule, refusing to delete the built-in `steamos` session.
+    pub fn delete_session_rule(&mut self, session_id: &str) -> bool {
+        if session_id == STEAMOS_SESSION_ID {
+            return false;
+        }
+        self.session_rules.remove(session_id).is_some()
+    }
+
     pub fn from_toml_str(content: &str, path: &Path) -> Result<Self> {
-        let cfg: Config =
+        let mut cfg: Config =
             toml::from_str(content).map_err(|source| GamerunError::TomlDeserialize {
                 path: path.to_path_buf(),
                 source,
@@ -498,6 +561,7 @@ impl Config {
         if cfg.schema_version != SCHEMA_VERSION {
             return Err(GamerunError::UnsupportedSchemaVersion(cfg.schema_version));
         }
+        cfg.ensure_default_preset();
         Ok(cfg)
     }
 
@@ -545,6 +609,14 @@ impl Config {
 
     pub fn find_option_mut(&mut self, id: &str) -> Option<&mut OptionDef> {
         self.options.iter_mut().find(|opt| opt.id == id)
+    }
+
+    pub fn find_hook(&self, id: &str) -> Option<&HookDef> {
+        self.hooks.iter().find(|h| h.id == id)
+    }
+
+    pub fn find_hook_mut(&mut self, id: &str) -> Option<&mut HookDef> {
+        self.hooks.iter_mut().find(|h| h.id == id)
     }
 
     /// Counts how many presets, games, session rules, and other options' `inject_args` reference `option_id`.
@@ -671,13 +743,85 @@ impl Config {
         true
     }
 
-    /// Removes a preset and clears any references to it from `[defaults]` and `[games]`.
-    pub fn delete_preset_and_cleanup(&mut self, preset_id: &str) -> bool {
-        if self.presets.remove(preset_id).is_none() {
+    /// Counts how many presets, games, and session rules reference `hook_id`.
+    pub fn count_hook_references(&self, hook_id: &str) -> HookReferenceCounts {
+        let presets = self
+            .presets
+            .values()
+            .filter(|p| p.is_hook_enabled(hook_id))
+            .count();
+        let games = self
+            .games
+            .values()
+            .filter(|g| g.hook_overrides.contains_key(hook_id))
+            .count();
+        let session_rules = self
+            .session_rules
+            .values()
+            .filter(|r| r.force_hooks.contains_key(hook_id))
+            .count();
+        HookReferenceCounts {
+            presets,
+            games,
+            session_rules,
+        }
+    }
+
+    /// Removes `hook_id` from `hooks` and cleans up orphan references in presets, games, and session rules.
+    pub fn delete_hook_and_cleanup(&mut self, hook_id: &str) -> bool {
+        let before = self.hooks.len();
+        self.hooks.retain(|h| h.id != hook_id);
+        if self.hooks.len() == before {
             return false;
         }
-        if self.defaults.effective_preset() == Some(preset_id) {
-            self.defaults.preset = None;
+        for preset in self.presets.values_mut() {
+            preset.set_hook_enabled(hook_id, false);
+        }
+        for game in self.games.values_mut() {
+            game.hook_overrides.remove(hook_id);
+        }
+        for rule in self.session_rules.values_mut() {
+            rule.force_hooks.remove(hook_id);
+        }
+        true
+    }
+
+    /// Renames a hook ID everywhere (hook catalog, presets, games, session rules).
+    pub fn rename_hook_id(&mut self, old_id: &str, new_id: &str) -> bool {
+        if old_id == new_id || new_id.is_empty() || self.find_hook(new_id).is_some() {
+            return false;
+        }
+        let Some(hook) = self.find_hook_mut(old_id) else {
+            return false;
+        };
+        hook.id = new_id.to_string();
+
+        for preset in self.presets.values_mut() {
+            if preset.is_hook_enabled(old_id) {
+                preset.set_hook_enabled(old_id, false);
+                preset.set_hook_enabled(new_id, true);
+            }
+        }
+        for game in self.games.values_mut() {
+            if let Some(val) = game.hook_overrides.remove(old_id) {
+                game.hook_overrides.insert(new_id.to_string(), val);
+            }
+        }
+        for rule in self.session_rules.values_mut() {
+            if let Some(val) = rule.force_hooks.remove(old_id) {
+                rule.force_hooks.insert(new_id.to_string(), val);
+            }
+        }
+        true
+    }
+
+    /// Removes a preset (refusing to delete `default`) and clears any references to it from `[games]`.
+    pub fn delete_preset_and_cleanup(&mut self, preset_id: &str) -> bool {
+        if preset_id == DEFAULT_PRESET_ID {
+            return false;
+        }
+        if self.presets.remove(preset_id).is_none() {
+            return false;
         }
         for game in self.games.values_mut() {
             if game.effective_preset() == Some(preset_id) {
@@ -705,6 +849,16 @@ pub fn default_state_dir() -> PathBuf {
     home_dir_fallback()
         .join(".local")
         .join("state")
+        .join("gamerun")
+}
+
+pub fn default_data_dir() -> PathBuf {
+    if let Some(data) = dirs::data_local_dir() {
+        return data.join("gamerun");
+    }
+    home_dir_fallback()
+        .join(".local")
+        .join("share")
         .join("gamerun")
 }
 

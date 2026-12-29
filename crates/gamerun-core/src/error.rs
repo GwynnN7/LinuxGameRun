@@ -41,6 +41,9 @@ pub enum GamerunError {
         #[source]
         source: serde_json::Error,
     },
+
+    #[error("OptiScaler error: {0}")]
+    OptiScaler(String),
 }
 
 pub type Result<T> = std::result::Result<T, GamerunError>;

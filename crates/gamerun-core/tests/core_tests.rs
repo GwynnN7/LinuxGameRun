@@ -5,9 +5,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gamerun_core::config::{
-    ChoiceDef, Config, GameConfig, HookOverrideMode, HooksConfig, HooksOverride, InjectArgs,
-    OptionDef, OverrideValue, PresetConfig, SCHEMA_VERSION, SessionHooksOverride, SessionRule,
-    Slot,
+    ChoiceDef, Config, DEFAULT_PRESET_ID, GameConfig, HookDef, HookSettings, InjectArgs, OptionDef,
+    OverrideValue, PresetConfig, SCHEMA_VERSION, SessionRule, Slot,
 };
 use gamerun_core::hooks::{ActiveSessionGuard, run_shell_hooks};
 use gamerun_core::launchers::heroic::HeroicProvider;
@@ -32,11 +31,9 @@ schema_version = 1
 steam_root = "/path/to/Steam"
 heroic_config = "/path/to/heroic"
 
-[defaults]
-preset = ""
-
-[defaults.base_env]
-EXAMPLE_BASE_VAR = "1"
+[hook_settings]
+end_delay_ms = 2500
+command_timeout_ms = 4000
 
 [session_rules.steamos.force]
 example-wrapper = false
@@ -51,14 +48,12 @@ group = "Wrappers"
 description = "Optional tooltip text"
 kind = "toggle"
 priority = 10
-when_session = ["hyprland"]
 cli_flag = "example-wrapper"
-slot = "pre_env_wrapper"
+slot = "outer"
 on_args = ["wrapper-bin", "--hz", "{monitor_hz}", "{injected_args}", "--"]
 off_args = []
 on_env = { EXAMPLE_VAR = "1" }
 off_env = { EXAMPLE_VAR = "0" }
-global_default = false
 
 [[options]]
 id = "example-choice"
@@ -66,7 +61,6 @@ name = "Example Choice"
 group = "Environment"
 kind = "choice"
 priority = 10
-global_default = "mode_a"
 
   [[options.choices]]
   id = "off"
@@ -76,7 +70,7 @@ global_default = "mode_a"
   id = "mode_a"
   label = "Mode A"
   cli_flag = "mode-a"
-  slot = "inner_wrapper"
+  slot = "inner"
   args = ["tool-a"]
   env = { TOOL_MODE = "A" }
 
@@ -86,9 +80,26 @@ global_default = "mode_a"
   cli_flag = "mode-b"
   inject_args = { target = "example-wrapper", args = ["--flag-b"] }
 
+[[hooks]]
+id = "lact-gaming"
+name = "LACT Gaming"
+priority = 10
+cli_flag = "lact"
+on_start = ["lact-start {session} {game}"]
+on_end = ["lact-end {home}"]
+
+[presets.default]
+name = "Default"
+hooks = ["lact-gaming"]
+[presets.default.overrides]
+example-choice = "mode_a"
+[presets.default.custom_env]
+EXAMPLE_BASE_VAR = "1"
+
 [presets.low-latency]
 name = "Low Latency"
 description = "Optional preset description"
+hooks = ["lact-gaming"]
 custom_outer_wrappers = []
 custom_inner_wrappers = []
 custom_game_args = []
@@ -97,6 +108,7 @@ example-wrapper = true
 example-choice = "mode_a"
 [presets.low-latency.custom_env]
 CUSTOM_VAR = "1"
+EXAMPLE_BASE_VAR = "1"
 
 [games."steam:123456"]
 name = "Optional Display Name"
@@ -115,7 +127,8 @@ fn toml_schema_round_trip() {
     let parsed = Config::from_toml_str(SPEC_SCHEMA_TOML, Path::new("config.toml")).unwrap();
     assert_eq!(parsed.schema_version, SCHEMA_VERSION);
     assert_eq!(parsed.options.len(), 2);
-    assert_eq!(parsed.presets.len(), 1);
+    assert_eq!(parsed.hooks.len(), 1);
+    assert_eq!(parsed.presets.len(), 2);
     assert_eq!(parsed.games.len(), 1);
 
     let serialized = parsed.to_toml_pretty().unwrap();
@@ -133,9 +146,31 @@ fn first_launch_initializes_clean_empty_config() {
     assert!(path.is_file());
     assert_eq!(cfg.schema_version, 1);
     assert!(cfg.options.is_empty());
-    assert!(cfg.presets.is_empty());
+    assert!(cfg.hooks.is_empty());
+    assert_eq!(cfg.presets.len(), 1);
+    assert_eq!(cfg.presets[DEFAULT_PRESET_ID].name, "Default");
     assert!(cfg.games.is_empty());
-    assert!(cfg.defaults.base_env.is_empty());
+}
+
+#[test]
+fn default_preset_cannot_be_deleted() {
+    let mut cfg = Config::empty();
+    assert!(!cfg.delete_preset_and_cleanup(DEFAULT_PRESET_ID));
+    assert!(cfg.presets.contains_key(DEFAULT_PRESET_ID));
+}
+
+#[test]
+fn steamos_session_is_always_listed_and_protected() {
+    let mut cfg = Config::empty();
+    assert_eq!(cfg.ordered_session_ids(), vec!["steamos"]);
+    cfg.session_rules
+        .insert("steamos".to_string(), SessionRule::default());
+    cfg.session_rules
+        .insert("streaming".to_string(), SessionRule::default());
+    assert_eq!(cfg.ordered_session_ids(), vec!["steamos", "streaming"]);
+    assert!(!cfg.delete_session_rule("steamos"));
+    assert!(cfg.delete_session_rule("streaming"));
+    assert_eq!(cfg.ordered_session_ids(), vec!["steamos"]);
 }
 
 #[test]
@@ -167,33 +202,32 @@ fn option_deletion_counts_and_cleans_up_orphans() {
 #[test]
 fn five_slot_pipeline_env_isolation_and_placeholders() {
     let mut cfg = Config::empty();
-    cfg.defaults
-        .base_env
+    let default_preset = cfg.presets.get_mut(DEFAULT_PRESET_ID).unwrap();
+    default_preset
+        .custom_env
         .insert("BASE_VAR".to_string(), "base".to_string());
-    cfg.defaults
-        .base_env
-        .insert("SHARED".to_string(), "from_base".to_string());
+    default_preset
+        .custom_env
+        .insert("PRESET_SHARED".to_string(), "from_preset".to_string());
 
     // Slot 1: outer_wrapper (priority 20 and priority 5 to test sorting)
     let mut outer_late = OptionDef::new_toggle("outer-late", "Outer Late", "W");
     outer_late.priority = 20;
-    outer_late.slot = Some(Slot::OuterWrapper);
+    outer_late.slot = Some(Slot::Global);
     outer_late.on_args = vec!["outer2".to_string(), "{home}/cfg".to_string()];
-    outer_late.global_default = OverrideValue::Bool(true);
 
     let mut outer_early = OptionDef::new_toggle("outer-early", "Outer Early", "W");
     outer_early.priority = 5;
-    outer_early.slot = Some(Slot::OuterWrapper);
+    outer_early.slot = Some(Slot::Global);
     outer_early.on_args = vec!["outer1".to_string()];
     outer_early
         .on_env
         .insert("SHARED".to_string(), "from_early".to_string());
-    outer_early.global_default = OverrideValue::Bool(true);
 
     // Slot 2: pre_env_wrapper with {monitor_hz} and {injected_args}
     let mut pre = OptionDef::new_toggle("pre-wrap", "Pre Wrap", "W");
     pre.priority = 10;
-    pre.slot = Some(Slot::PreEnvWrapper);
+    pre.slot = Some(Slot::Outer);
     pre.on_args = vec![
         "prebin".to_string(),
         "--hz".to_string(),
@@ -203,7 +237,6 @@ fn five_slot_pipeline_env_isolation_and_placeholders() {
     ];
     pre.on_env
         .insert("SHARED".to_string(), "from_pre".to_string());
-    pre.global_default = OverrideValue::Bool(true);
 
     // Injectors into pre-wrap (priority 30 and priority 10, defined out of order)
     let mut inj_b = OptionDef::new_toggle("inj-b", "Inj B", "W");
@@ -212,7 +245,6 @@ fn five_slot_pipeline_env_isolation_and_placeholders() {
         target: "pre-wrap".to_string(),
         args: vec!["--second".to_string()],
     });
-    inj_b.global_default = OverrideValue::Bool(true);
 
     let mut inj_a = OptionDef::new_toggle("inj-a", "Inj A", "W");
     inj_a.priority = 10;
@@ -220,22 +252,32 @@ fn five_slot_pipeline_env_isolation_and_placeholders() {
         target: "pre-wrap".to_string(),
         args: vec!["--first".to_string(), "{home}/x".to_string()],
     });
-    inj_a.global_default = OverrideValue::Bool(true);
 
     // Slot 4: inner_wrapper
     let mut inner = OptionDef::new_toggle("inner", "Inner", "W");
     inner.priority = 10;
-    inner.slot = Some(Slot::InnerWrapper);
+    inner.slot = Some(Slot::Inner);
     inner.on_args = vec!["innerbin".to_string()];
-    inner.global_default = OverrideValue::Bool(true);
 
     // Slot 5: game_args
     let mut gargs = OptionDef::new_toggle("gargs", "Game Args", "G");
     gargs.priority = 10;
     gargs.slot = Some(Slot::GameArgs);
     gargs.on_args = vec!["-vulkan".to_string()];
-    gargs.global_default = OverrideValue::Bool(true);
 
+    for id in [
+        "outer-late",
+        "outer-early",
+        "pre-wrap",
+        "inj-b",
+        "inj-a",
+        "inner",
+        "gargs",
+    ] {
+        default_preset
+            .overrides
+            .insert(id.to_string(), OverrideValue::Bool(true));
+    }
     cfg.options = vec![outer_late, outer_early, pre, inj_b, inj_a, inner, gargs];
 
     let hz_calls = Arc::new(AtomicUsize::new(0));
@@ -281,6 +323,7 @@ fn five_slot_pipeline_env_isolation_and_placeholders() {
             "/usr/bin/env",
             "BASE_VAR=base",
             "CLI_ENV=yes",
+            "PRESET_SHARED=from_preset",
             "SHARED=from_pre",
             "innerbin",
             "/bin/game",
@@ -294,20 +337,23 @@ fn five_slot_pipeline_env_isolation_and_placeholders() {
 fn injected_args_zero_token_omission_and_lazy_monitor_hz() {
     let mut cfg = Config::empty();
     let mut pre = OptionDef::new_toggle("wrap", "Wrap", "W");
-    pre.slot = Some(Slot::PreEnvWrapper);
+    pre.slot = Some(Slot::Outer);
     pre.on_args = vec![
         "wrapbin".to_string(),
         "{injected_args}".to_string(),
         "--".to_string(),
     ];
-    pre.global_default = OverrideValue::Bool(true);
 
     // Inactive option with {monitor_hz} must NOT trigger hz query!
     let mut inactive_hz = OptionDef::new_toggle("hz-opt", "Hz Opt", "W");
-    inactive_hz.slot = Some(Slot::InnerWrapper);
+    inactive_hz.slot = Some(Slot::Inner);
     inactive_hz.on_args = vec!["--fps".to_string(), "{monitor_hz}".to_string()];
-    inactive_hz.global_default = OverrideValue::Bool(false);
 
+    cfg.presets
+        .get_mut(DEFAULT_PRESET_ID)
+        .unwrap()
+        .overrides
+        .insert("wrap".to_string(), OverrideValue::Bool(true));
     cfg.options = vec![pre, inactive_hz];
 
     let hz_calls = Arc::new(AtomicUsize::new(0));
@@ -335,14 +381,17 @@ fn injected_args_zero_token_omission_and_lazy_monitor_hz() {
 #[test]
 fn direct_process_env_when_no_outer_or_pre_env_wrapper() {
     let mut cfg = Config::empty();
-    cfg.defaults
-        .base_env
+    let default_preset = cfg.presets.get_mut(DEFAULT_PRESET_ID).unwrap();
+    default_preset
+        .custom_env
         .insert("FOO".to_string(), "1".to_string());
+    default_preset
+        .overrides
+        .insert("inner".to_string(), OverrideValue::Bool(true));
 
     let mut inner = OptionDef::new_toggle("inner", "Inner", "W");
-    inner.slot = Some(Slot::InnerWrapper);
+    inner.slot = Some(Slot::Inner);
     inner.on_args = vec!["mangohud".to_string()];
-    inner.global_default = OverrideValue::Bool(true);
     cfg.options.push(inner);
 
     let ctx = RuntimeContext::with_env_and_hz_provider(BTreeMap::new(), || None);
@@ -362,7 +411,7 @@ fn resolution_cascade_and_session_rules() {
     let cfg = Config::from_toml_str(SPEC_SCHEMA_TOML, Path::new("config.toml")).unwrap();
     let mut env_map = BTreeMap::new();
     env_map.insert("SteamAppId".to_string(), "123456".to_string());
-    // No HYPRLAND_INSTANCE_SIGNATURE -> session is "steamos"
+    env_map.insert("GAMESCOPE_WAYLAND_DISPLAY".to_string(), "gamescope-0".to_string());
     let ctx = RuntimeContext::with_env_and_hz_provider(env_map, || Some(120));
 
     // 1. In steamos, session rules force example-wrapper=false (preset had true).
@@ -378,9 +427,9 @@ fn resolution_cascade_and_session_rules() {
     );
 
     let res = resolve_command(&cfg, &req, &ctx);
-    assert_eq!(res.session, "steamos");
+    assert_eq!(res.session.as_deref(), Some("steamos"));
     assert_eq!(res.game_key.as_deref(), Some("steam:123456"));
-    assert_eq!(res.preset_id.as_deref(), Some("low-latency"));
+    assert_eq!(res.preset_id, "low-latency");
 
     let opt_w = res
         .resolved_options
@@ -392,7 +441,6 @@ fn resolution_cascade_and_session_rules() {
         opt_w.source,
         ResolutionSource::SessionForce("steamos".to_string())
     );
-    assert!(!opt_w.active_in_session); // when_session = ["hyprland"]
 
     let opt_c = res
         .resolved_options
@@ -408,7 +456,7 @@ fn resolution_cascade_and_session_rules() {
         }
     );
 
-    // 2. With --no-session-rules in steamos, CLI mode_a is NOT remapped, and example-wrapper stays true (still inactive due to when_session).
+    // 2. With --no-session-rules in steamos, CLI mode_a is NOT remapped, and example-wrapper stays true.
     req.no_session_rules = true;
     let res_no_rules = resolve_command(&cfg, &req, &ctx);
     let opt_c2 = res_no_rules
@@ -419,17 +467,19 @@ fn resolution_cascade_and_session_rules() {
     assert_eq!(opt_c2.value, OverrideValue::Choice("mode_a".to_string()));
     assert_eq!(opt_c2.source, ResolutionSource::CliFlag);
 
-    // 3. In hyprland, example-wrapper IS active (from preset low-latency) and example-choice is mode_b (from game override) injecting --flag-b!
-    let req_hypr = ResolveRequest {
-        session_override: Some("hyprland".to_string()),
+    // 3. With no session override (normal default), example-wrapper IS active (from preset low-latency) and example-choice is mode_b (from game override) injecting --flag-b!
+    let mut default_env = BTreeMap::new();
+    default_env.insert("SteamAppId".to_string(), "123456".to_string());
+    let default_ctx = RuntimeContext::with_env_and_hz_provider(default_env, || Some(120));
+    let req_default = ResolveRequest {
         game_cmd: vec!["game".to_string()],
         ..Default::default()
     };
-    let res_hypr = resolve_command(&cfg, &req_hypr, &ctx);
-    assert_eq!(res_hypr.session, "hyprland");
-    assert!(res_hypr.uses_env_wrapper);
+    let res_default = resolve_command(&cfg, &req_default, &default_ctx);
+    assert_eq!(res_default.session, None);
+    assert!(res_default.uses_env_wrapper);
     assert_eq!(
-        res_hypr.argv,
+        res_default.argv,
         vec![
             "wrapper-bin",
             "--hz",
@@ -531,8 +581,16 @@ fn session_and_launcher_auto_detection() {
     env.insert("HEROIC_APP_NAME".to_string(), "Sugar".to_string());
 
     let ctx = RuntimeContext::with_env_and_hz_provider(env, || None);
-    assert_eq!(detect_session(None, &ctx), "steamos");
-    assert_eq!(detect_session(Some("custom-sess"), &ctx), "custom-sess");
+    assert_eq!(detect_session(None, &ctx), None);
+    assert_eq!(
+        detect_session(Some("custom-sess"), &ctx).as_deref(),
+        Some("custom-sess")
+    );
+
+    let mut steamos_env = BTreeMap::new();
+    steamos_env.insert("XDG_CURRENT_DESKTOP".to_string(), "gamescope".to_string());
+    let steamos_ctx = RuntimeContext::with_env_and_hz_provider(steamos_env, || None);
+    assert_eq!(detect_session(None, &steamos_ctx).as_deref(), Some("steamos"));
 
     // SteamAppId is "0", so fallback to SteamGameId
     assert_eq!(
@@ -564,7 +622,6 @@ fn hyprctl_monitors_json_parsing_and_fallback() {
     // Fallback to "60" when provider returns None
     let mut cfg = Config::empty();
     let mut opt = OptionDef::new_choice("c", "C", "G");
-    opt.global_default = OverrideValue::Choice("a".to_string());
     opt.choices = vec![ChoiceDef {
         id: "a".to_string(),
         label: "A".to_string(),
@@ -573,6 +630,11 @@ fn hyprctl_monitors_json_parsing_and_fallback() {
         ..Default::default()
     }];
     cfg.options.push(opt);
+    cfg.presets
+        .get_mut(DEFAULT_PRESET_ID)
+        .unwrap()
+        .overrides
+        .insert("c".to_string(), OverrideValue::Choice("a".to_string()));
     let ctx = RuntimeContext::with_env_and_hz_provider(BTreeMap::new(), || None);
     let res = resolve_command(
         &cfg,
@@ -970,20 +1032,23 @@ fn preflight_detects_missing_and_non_executable_wrappers() {
 
     let mut cfg = Config::empty();
     let mut w1 = OptionDef::new_toggle("ok", "Good Wrapper", "Wrappers");
-    w1.slot = Some(Slot::OuterWrapper);
+    w1.slot = Some(Slot::Global);
     w1.on_args = vec!["good-wrapper".to_string(), "--".to_string()];
-    w1.global_default = OverrideValue::Bool(true);
 
     let mut w2 = OptionDef::new_toggle("nonexec", "NonExec Wrapper", "Wrappers");
-    w2.slot = Some(Slot::PreEnvWrapper);
+    w2.slot = Some(Slot::Outer);
     w2.on_args = vec![non_exec.to_string_lossy().into_owned()];
-    w2.global_default = OverrideValue::Bool(true);
 
     let mut w3 = OptionDef::new_toggle("missing", "Missing Wrapper", "Wrappers");
-    w3.slot = Some(Slot::InnerWrapper);
+    w3.slot = Some(Slot::Inner);
     w3.on_args = vec![missing.to_string_lossy().into_owned()];
-    w3.global_default = OverrideValue::Bool(true);
 
+    let default_preset = cfg.presets.get_mut(DEFAULT_PRESET_ID).unwrap();
+    for id in ["ok", "nonexec", "missing"] {
+        default_preset
+            .overrides
+            .insert(id.to_string(), OverrideValue::Bool(true));
+    }
     cfg.options = vec![w1, w2, w3];
 
     let ctx = RuntimeContext::with_env_and_hz_provider(BTreeMap::new(), || None);
@@ -1005,54 +1070,41 @@ fn preflight_detects_missing_and_non_executable_wrappers() {
 }
 
 #[test]
-fn hooks_resolution_global_and_per_session_overrides() {
+fn hooks_catalog_per_preset_toggles_and_session_filter() {
     let mut cfg = Config::empty();
-    cfg.hooks = HooksConfig {
-        enabled: true,
+    cfg.hook_settings = HookSettings {
         end_delay_ms: 2500,
         command_timeout_ms: 4000,
-        on_start: vec!["global-start {session} {game}".to_string()],
-        on_end: vec!["global-end {home}".to_string()],
     };
 
-    // Hyprland appends extra hooks
-    cfg.session_rules.insert(
-        "hyprland".to_string(),
-        SessionRule {
-            hooks: Some(SessionHooksOverride {
-                enabled: Some(true),
-                mode: HookOverrideMode::Append,
-                end_delay_ms: None,
-                on_start: vec!["hypr-start".to_string()],
-                on_end: vec!["hypr-end".to_string()],
-            }),
-            ..Default::default()
-        },
-    );
+    let mut lact = HookDef::new("lact", "LACT Gaming");
+    lact.priority = 10;
+    lact.cli_flag = Some("lact".to_string());
+    lact.on_start = vec!["lact-start {session} {game}".to_string()];
+    lact.on_end = vec!["lact-end {home}".to_string()];
 
-    // SteamOS disables hooks completely
-    cfg.session_rules.insert(
-        "steamos".to_string(),
-        SessionRule {
-            hooks: Some(SessionHooksOverride {
-                enabled: Some(false),
-                ..Default::default()
-            }),
-            ..Default::default()
-        },
-    );
+    let mut caelestia = HookDef::new("caelestia", "Caelestia Game Mode");
+    caelestia.priority = 20;
+    caelestia.on_start = vec!["caelestia-start".to_string()];
+    caelestia.on_end = vec!["caelestia-end".to_string()];
 
-    // Custom session replaces global hooks
-    cfg.session_rules.insert(
-        "custom-wm".to_string(),
-        SessionRule {
-            hooks: Some(SessionHooksOverride {
-                enabled: Some(true),
-                mode: HookOverrideMode::Replace,
-                end_delay_ms: Some(500),
-                on_start: vec!["only-custom-start".to_string()],
-                on_end: vec!["only-custom-end".to_string()],
-            }),
+    cfg.hooks = vec![caelestia, lact]; // out-of-order to verify priority sorting
+
+    // Disable caelestia on SteamOS via session rules
+    let mut steamos_rule = SessionRule::default();
+    steamos_rule.force_hooks.insert("caelestia".to_string(), false);
+    cfg.session_rules.insert("steamos".to_string(), steamos_rule);
+
+    // Default preset enables both hooks
+    let default_preset = cfg.presets.get_mut(DEFAULT_PRESET_ID).unwrap();
+    default_preset.set_hook_enabled("lact", true);
+    default_preset.set_hook_enabled("caelestia", true);
+
+    // Tools preset enables zero hooks
+    cfg.presets.insert(
+        "tools".to_string(),
+        PresetConfig {
+            name: "Tools".to_string(),
             ..Default::default()
         },
     );
@@ -1066,53 +1118,55 @@ fn hooks_resolution_global_and_per_session_overrides() {
     env.insert("HOME".to_string(), "/home/tester".to_string());
     let ctx = RuntimeContext::with_env_and_hz_provider(env, || None);
 
-    // 1. Hyprland appends + expands placeholders
-    let res_hypr = resolve_command(
+    // 1. Default preset with no session override runs both hooks in priority order (lact -> caelestia)
+    let res_default = resolve_command(
         &cfg,
         &ResolveRequest {
-            session_override: Some("hyprland".to_string()),
             game_override: Some("steam:123".to_string()),
             game_cmd: vec!["game".to_string()],
             ..Default::default()
         },
         &ctx,
     );
-    assert!(res_hypr.hooks.enabled);
-    assert_eq!(res_hypr.hooks.end_delay_ms, 2500);
+    assert!(res_default.hooks.enabled);
+    assert_eq!(res_default.hooks.end_delay_ms, 2500);
+    assert_eq!(res_default.hooks.command_timeout_ms, 4000);
     assert_eq!(
-        res_hypr.hooks.on_start,
-        vec!["global-start hyprland steam:123", "hypr-start"]
+        res_default.hooks.on_start,
+        vec!["lact-start  steam:123", "caelestia-start"]
     );
     assert_eq!(
-        res_hypr.hooks.on_end,
-        vec!["global-end /home/tester", "hypr-end"]
+        res_default.hooks.on_end,
+        vec!["lact-end /home/tester", "caelestia-end"]
     );
 
-    // 2. SteamOS disables hooks
+    // 2. Default preset on SteamOS forces caelestia off via session rule
     let res_steamos = resolve_command(
         &cfg,
         &ResolveRequest {
             session_override: Some("steamos".to_string()),
+            game_override: Some("steam:123".to_string()),
             game_cmd: vec!["game".to_string()],
             ..Default::default()
         },
         &ctx,
     );
-    assert!(res_steamos.hooks.is_empty());
+    assert!(res_steamos.hooks.enabled);
+    assert_eq!(res_steamos.hooks.on_start, vec!["lact-start steamos steam:123"]);
+    assert_eq!(res_steamos.hooks.on_end, vec!["lact-end /home/tester"]);
 
-    // 3. Replace mode replaces global hooks and overrides end_delay_ms
-    let res_custom = resolve_command(
+    // 3. Tools preset has no hooks enabled -> empty on any session
+    let res_tools = resolve_command(
         &cfg,
         &ResolveRequest {
-            session_override: Some("custom-wm".to_string()),
-            game_cmd: vec!["game".to_string()],
+            session_override: Some("hyprland".to_string()),
+            preset_override: Some("tools".to_string()),
+            game_cmd: vec!["tool".to_string()],
             ..Default::default()
         },
         &ctx,
     );
-    assert_eq!(res_custom.hooks.end_delay_ms, 500);
-    assert_eq!(res_custom.hooks.on_start, vec!["only-custom-start"]);
-    assert_eq!(res_custom.hooks.on_end, vec!["only-custom-end"]);
+    assert!(res_tools.hooks.is_empty());
 
     // 4. --no-hooks suppresses all hooks
     let res_no_hooks = resolve_command(
@@ -1198,129 +1252,64 @@ fn shell_hooks_skip_failures_and_kill_hangs_while_preserving_order() {
 }
 
 #[test]
-fn preset_hooks_disable_append_and_replace() {
+fn hook_game_overrides_cli_flags_and_cleanup() {
     let mut cfg = Config::empty();
-    cfg.hooks = HooksConfig {
-        enabled: true,
-        end_delay_ms: 2500,
-        command_timeout_ms: 3000,
-        on_start: vec!["lact-start".to_string(), "caelestia-start".to_string()],
-        on_end: vec!["lact-end".to_string(), "caelestia-end".to_string()],
-    };
-    cfg.session_rules.insert(
-        "steamos".to_string(),
-        SessionRule {
-            hooks: Some(HooksOverride {
-                enabled: Some(true),
-                mode: HookOverrideMode::Replace,
-                end_delay_ms: None,
-                on_start: vec!["lact-start".to_string()],
-                on_end: vec!["lact-end".to_string()],
-            }),
-            ..Default::default()
-        },
-    );
-    cfg.presets.insert(
-        "tools".to_string(),
-        PresetConfig {
-            name: "Tools".to_string(),
-            hooks: Some(HooksOverride {
-                enabled: Some(false),
-                ..Default::default()
-            }),
-            ..Default::default()
-        },
-    );
-    cfg.presets.insert(
-        "competitive".to_string(),
-        PresetConfig {
-            name: "Competitive".to_string(),
-            hooks: Some(HooksOverride {
-                enabled: None,
-                mode: HookOverrideMode::Append,
-                end_delay_ms: None,
-                on_start: vec!["comp-start".to_string()],
-                on_end: vec!["comp-end".to_string()],
-            }),
-            ..Default::default()
-        },
-    );
-    cfg.presets.insert(
-        "custom-hooks".to_string(),
-        PresetConfig {
-            name: "Custom Hooks".to_string(),
-            hooks: Some(HooksOverride {
-                enabled: Some(true),
-                mode: HookOverrideMode::Replace,
-                end_delay_ms: Some(1000),
-                on_start: vec!["only-preset-start".to_string()],
-                on_end: vec!["only-preset-end".to_string()],
-            }),
-            ..Default::default()
-        },
-    );
-    cfg.games.insert(
-        "steam:999".to_string(),
-        GameConfig {
-            preset: Some("tools".to_string()),
-            ..Default::default()
-        },
-    );
+    let mut h1 = HookDef::new("lact", "LACT");
+    h1.cli_flag = Some("lact".to_string());
+    h1.on_start = vec!["lact-on".to_string()];
+    h1.on_end = vec!["lact-off".to_string()];
 
-    // TOML round-trip check
-    let toml_str = cfg.to_toml_pretty().unwrap();
-    let reparsed = Config::from_toml_str(&toml_str, Path::new("preset_hooks.toml")).unwrap();
-    assert_eq!(cfg, reparsed);
+    let mut h2 = HookDef::new("fan", "Fan Curve");
+    h2.on_start = vec!["fan-on".to_string()];
+    h2.on_end = vec!["fan-off".to_string()];
+
+    cfg.hooks = vec![h1, h2];
+    cfg.presets
+        .get_mut(DEFAULT_PRESET_ID)
+        .unwrap()
+        .set_hook_enabled("lact", true);
+
+    let mut g = GameConfig::default();
+    g.hook_overrides.insert("lact".to_string(), false);
+    g.hook_overrides.insert("fan".to_string(), true);
+    cfg.games.insert("steam:999".to_string(), g);
 
     let ctx = RuntimeContext::with_env_and_hz_provider(BTreeMap::new(), || None);
 
-    // 1. Tools preset disables hooks on BOTH Hyprland and SteamOS (even though SteamOS has hooks)
-    for sess in ["hyprland", "steamos"] {
-        let res = resolve_command(
-            &cfg,
-            &ResolveRequest {
-                session_override: Some(sess.to_string()),
-                game_override: Some("steam:999".to_string()),
-                game_cmd: vec!["tool".to_string()],
-                ..Default::default()
-            },
-            &ctx,
-        );
-        assert!(
-            res.hooks.is_empty(),
-            "tools preset should disable hooks on {sess}"
-        );
-    }
-
-    // 2. Append preset appends onto SteamOS's session-replaced hooks (not Hyprland's caelestia)
-    let res_comp_steamos = resolve_command(
+    // Game overrides disable lact and enable fan
+    let res = resolve_command(
         &cfg,
         &ResolveRequest {
-            session_override: Some("steamos".to_string()),
-            preset_override: Some("competitive".to_string()),
+            game_override: Some("steam:999".to_string()),
             game_cmd: vec!["game".to_string()],
             ..Default::default()
         },
         &ctx,
     );
-    assert_eq!(
-        res_comp_steamos.hooks.on_start,
-        vec!["lact-start", "comp-start"]
-    );
-    assert_eq!(res_comp_steamos.hooks.on_end, vec!["lact-end", "comp-end"]);
+    assert_eq!(res.hooks.on_start, vec!["fan-on"]);
+    assert_eq!(res.hooks.on_end, vec!["fan-off"]);
 
-    // 3. Replace preset replaces hooks completely and overrides end_delay_ms
-    let res_replace = resolve_command(
+    // CLI flag --lact re-enables lact above game override
+    let parsed = parse_cli_args(
+        &["--lact".to_string(), "--".to_string(), "game".to_string()],
         &cfg,
-        &ResolveRequest {
-            session_override: Some("hyprland".to_string()),
-            preset_override: Some("custom-hooks".to_string()),
-            game_cmd: vec!["game".to_string()],
-            ..Default::default()
-        },
-        &ctx,
-    );
-    assert_eq!(res_replace.hooks.end_delay_ms, 1000);
-    assert_eq!(res_replace.hooks.on_start, vec!["only-preset-start"]);
-    assert_eq!(res_replace.hooks.on_end, vec!["only-preset-end"]);
+    )
+    .unwrap();
+    let mut req = ResolveRequest::from(&parsed);
+    req.game_override = Some("steam:999".to_string());
+    let res_cli = resolve_command(&cfg, &req, &ctx);
+    assert_eq!(res_cli.hooks.on_start, vec!["lact-on", "fan-on"]);
+
+    // Reference counting, rename, and deletion cleanup
+    let refs = cfg.count_hook_references("lact");
+    assert_eq!(refs.presets, 1);
+    assert_eq!(refs.games, 1);
+
+    assert!(cfg.rename_hook_id("lact", "gpu-lact"));
+    assert!(cfg.presets[DEFAULT_PRESET_ID].is_hook_enabled("gpu-lact"));
+    assert_eq!(cfg.games["steam:999"].hook_overrides.get("gpu-lact"), Some(&false));
+
+    assert!(cfg.delete_hook_and_cleanup("gpu-lact"));
+    assert!(!cfg.presets[DEFAULT_PRESET_ID].is_hook_enabled("gpu-lact"));
+    assert!(!cfg.games["steam:999"].hook_overrides.contains_key("gpu-lact"));
 }
