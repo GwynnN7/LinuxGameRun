@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use gamerun_core::launchers::LauncherKind;
-use gtk::pango;
+use gamerun_core::optiscaler::catalog::format_fsr4_display_label;
+use gamerun_core::optiscaler::install::load_manifest;
+use gamerun_core::optiscaler::optiscaler_state_root;
+use gtk::{gdk_pixbuf, pango};
 use gtk::prelude::*;
 use gtk4 as gtk;
 use libadwaita as adw;
@@ -55,11 +58,11 @@ pub fn create_sidebar() -> SidebarWidgets {
         .build();
 
     for (icon, title) in [
-        ("emblem-system-symbolic", "Global Defaults"),
         ("starred-symbolic", "Presets"),
         ("preferences-other-symbolic", "Manage Options"),
+        ("system-run-symbolic", "Manage Hooks"),
         ("video-display-symbolic", "Session Rules"),
-        ("system-run-symbolic", "Lifecycle Hooks"),
+        ("applications-graphics-symbolic", "OptiScaler"),
     ] {
         let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row_box.set_margin_top(6);
@@ -214,11 +217,11 @@ pub fn wire_sidebar_signals(ctrl: &Rc<AppController>, w: &SidebarWidgets) {
         }
         let Some(row) = row else { return };
         let view = match row.index() {
-            0 => ActiveView::GlobalDefaults,
-            1 => ActiveView::Presets,
-            2 => ActiveView::ManageOptions,
+            0 => ActiveView::Presets,
+            1 => ActiveView::ManageOptions,
+            2 => ActiveView::LifecycleHooks,
             3 => ActiveView::SessionRules,
-            4 => ActiveView::LifecycleHooks,
+            4 => ActiveView::OptiScaler,
             _ => return,
         };
         c.navigate_to(view);
@@ -371,7 +374,22 @@ pub fn rebuild_games_list(ctrl: &Rc<AppController>) {
                     || g.name.to_ascii_lowercase().contains(&query)
                     || g.key.to_ascii_lowercase().contains(&query)
             })
-            .map(|g| (g.clone(), st.game_override_count(&g.key)))
+            .map(|g| {
+                let ov = st.game_override_count(&g.key);
+                let preset_name = st
+                    .config
+                    .games
+                    .get(&g.key)
+                    .and_then(|gc| gc.effective_preset())
+                    .map(|pid| {
+                        st.config
+                            .presets
+                            .get(pid)
+                            .map(|p| p.name.clone())
+                            .unwrap_or_else(|| pid.to_string())
+                    });
+                (g.clone(), ov, preset_name)
+            })
             .collect();
 
         let active = match &st.active_view {
@@ -399,23 +417,75 @@ pub fn rebuild_games_list(ctrl: &Rc<AppController>) {
         return;
     }
 
-    for (game, ov_count) in games {
-        let outer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        outer.set_margin_top(6);
-        outer.set_margin_bottom(6);
+    const THUMB_W: i32 = 60;
+    const THUMB_H: i32 = 34;
+
+    let state_root = optiscaler_state_root();
+    for (game, ov_count, preset_name) in games {
+        let outer = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        outer.set_margin_top(5);
+        outer.set_margin_bottom(5);
         outer.set_margin_start(6);
         outer.set_margin_end(6);
 
-        let text_col = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        // Fixed 60x34 HiDPI cover-cropped thumbnail (guarantees every row aligns identically)
+        let thumb_widget: gtk::Widget = if let Some(art_path) = game
+            .cover_art_path
+            .as_ref()
+            .filter(|p| p.is_file())
+        {
+            let pixbuf = {
+                let mut st = ctrl.state.borrow_mut();
+                if let Some(pb) = st.cover_pixbufs.get(art_path) {
+                    Some(pb.clone())
+                } else if let Some(pb) = load_cover_cropped_pixbuf(art_path, THUMB_W * 2, THUMB_H * 2)
+                {
+                    st.cover_pixbufs.insert(art_path.clone(), pb.clone());
+                    Some(pb)
+                } else {
+                    None
+                }
+            };
+            if let Some(pb) = pixbuf {
+                let da = gtk::DrawingArea::new();
+                da.set_content_width(THUMB_W);
+                da.set_content_height(THUMB_H);
+                da.set_halign(gtk::Align::Center);
+                da.set_valign(gtk::Align::Center);
+                da.set_hexpand(false);
+                da.set_vexpand(false);
+                da.set_overflow(gtk::Overflow::Hidden);
+                da.add_css_class("gamerun-sidebar-thumb");
+                let pb_w = pb.width().max(1) as f64;
+                let pb_h = pb.height().max(1) as f64;
+                da.set_draw_func(move |_, cr, w, h| {
+                    cr.save().ok();
+                    cr.scale(w as f64 / pb_w, h as f64 / pb_h);
+                    cr.set_source_pixbuf(&pb, 0.0, 0.0);
+                    let _ = cr.paint();
+                    cr.restore().ok();
+                });
+                da.upcast()
+            } else {
+                make_sidebar_thumb_fallback(THUMB_W, THUMB_H)
+            }
+        } else {
+            make_sidebar_thumb_fallback(THUMB_W, THUMB_H)
+        };
+        outer.append(&thumb_widget);
+
+        let text_col = gtk::Box::new(gtk::Orientation::Vertical, 3);
         text_col.set_hexpand(true);
+        text_col.set_valign(gtk::Align::Center);
 
         let title_lbl = gtk::Label::builder()
             .label(&game.name)
             .xalign(0.0)
             .ellipsize(pango::EllipsizeMode::End)
+            .css_classes(["gamerun-game-title"])
             .build();
 
-        let sub_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let sub_row = gtk::Box::new(gtk::Orientation::Horizontal, 5);
         let launcher_class = match game.launcher {
             LauncherKind::Steam => "gamerun-pill-steam",
             LauncherKind::Heroic => "gamerun-pill-heroic",
@@ -426,6 +496,35 @@ pub fn rebuild_games_list(ctrl: &Rc<AppController>) {
             None => game.launcher.display_name().to_string(),
         };
         sub_row.append(&make_pill(&launcher_text, Some(launcher_class)));
+
+        if let Some(ref pname) = preset_name {
+            let preset_pill = make_pill(pname, Some("gamerun-pill-custom"));
+            preset_pill.set_ellipsize(pango::EllipsizeMode::End);
+            preset_pill.set_max_width_chars(14);
+            preset_pill.set_tooltip_text(Some(&format!("Preset: {pname}")));
+            sub_row.append(&preset_pill);
+        }
+
+        if let Some(manifest) = load_manifest(&state_root, &game.key) {
+            let opti_pill = make_pill("OptiScaler", Some("gamerun-pill-success"));
+            let mut tip_parts = Vec::new();
+            if let Some(v) = manifest.optiscaler_version {
+                tip_parts.push(format!("OptiScaler {v}"));
+            }
+            if let Some(f) = manifest.fsr4_version {
+                tip_parts.push(format_fsr4_display_label(&f));
+            }
+            if let Some(d) = manifest.injection_dll {
+                tip_parts.push(d);
+            }
+            let tip = if tip_parts.is_empty() {
+                "OptiScaler installed".to_string()
+            } else {
+                format!("OptiScaler installed: {}", tip_parts.join(" · "))
+            };
+            opti_pill.set_tooltip_text(Some(&tip));
+            sub_row.append(&opti_pill);
+        }
 
         if ov_count > 0 {
             sub_row.append(&make_pill(
@@ -460,4 +559,44 @@ pub fn rebuild_games_list(ctrl: &Rc<AppController>) {
     }
 
     ctrl.suppress_sidebar_select.set(false);
+}
+
+fn load_cover_cropped_pixbuf(
+    path: &std::path::Path,
+    target_w: i32,
+    target_h: i32,
+) -> Option<gdk_pixbuf::Pixbuf> {
+    let src = gdk_pixbuf::Pixbuf::from_file(path).ok()?;
+    let sw = src.width() as f64;
+    let sh = src.height() as f64;
+    if sw <= 0.0 || sh <= 0.0 {
+        return None;
+    }
+    let tw = target_w as f64;
+    let th = target_h as f64;
+    let scale = (tw / sw).max(th / sh);
+    let scaled_w = (sw * scale).round().max(tw) as i32;
+    let scaled_h = (sh * scale).round().max(th) as i32;
+    let scaled = src.scale_simple(scaled_w, scaled_h, gdk_pixbuf::InterpType::Bilinear)?;
+    let x = ((scaled_w - target_w) / 2).max(0);
+    let y = ((scaled_h - target_h) / 2).max(0);
+    Some(scaled.new_subpixbuf(x, y, target_w, target_h))
+}
+
+fn make_sidebar_thumb_fallback(w: i32, h: i32) -> gtk::Widget {
+    let box_w = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    box_w.set_size_request(w, h);
+    box_w.set_halign(gtk::Align::Center);
+    box_w.set_valign(gtk::Align::Center);
+    box_w.set_hexpand(false);
+    box_w.set_vexpand(false);
+    box_w.add_css_class("gamerun-sidebar-thumb-fallback");
+    let icon = gtk::Image::builder()
+        .icon_name("applications-games-symbolic")
+        .pixel_size(16)
+        .vexpand(true)
+        .hexpand(true)
+        .build();
+    box_w.append(&icon);
+    box_w.upcast()
 }

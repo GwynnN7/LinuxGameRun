@@ -44,7 +44,7 @@ pub fn create_preview_bar() -> PreviewWidgets {
     toggle_box.append(&title);
     toggle_btn.set_child(Some(&toggle_box));
 
-    let scope_pill = make_pill("Global Defaults", None);
+    let scope_pill = make_pill("Preset: Default", None);
 
     let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     spacer.set_hexpand(true);
@@ -217,17 +217,45 @@ pub fn refresh_preview(ctrl: &Rc<AppController>) {
         let st = ctrl.state.borrow();
         let scope = match &st.active_view {
             ActiveView::Game(k) => format!("Game: {k}"),
-            ActiveView::Presets => match &st.selected_preset_id {
-                Some(pid) => format!("Preset: {pid}"),
-                None => "Global Defaults".to_string(),
-            },
-            _ => "Global Defaults".to_string(),
+            ActiveView::Presets => {
+                let pid = st
+                    .selected_preset_id
+                    .as_deref()
+                    .unwrap_or(gamerun_core::DEFAULT_PRESET_ID);
+                let pname = st
+                    .config
+                    .presets
+                    .get(pid)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or(pid);
+                format!("Preset: {pname}")
+            }
+            ActiveView::SessionRules => {
+                if st.selected_session_id == gamerun_core::STEAMOS_SESSION_ID {
+                    "Session: SteamOS".to_string()
+                } else {
+                    format!("Session: {}", st.selected_session_id)
+                }
+            }
+            _ => {
+                let pname = st
+                    .config
+                    .presets
+                    .get(gamerun_core::DEFAULT_PRESET_ID)
+                    .map(|p| p.name.as_str())
+                    .unwrap_or(gamerun_core::DEFAULT_PRESET_NAME);
+                format!("Preset: {pname}")
+            }
         };
         let (cur_cmd, cur_hint) = st.current_invocation_command();
+        let active_sess = match &st.active_view {
+            ActiveView::SessionRules => Some(st.selected_session_id.clone()),
+            _ => st.preview_session.clone(),
+        };
         (
             st.compute_live_preview(),
             st.available_preview_sessions(),
-            st.preview_session.clone(),
+            active_sess,
             scope,
             cur_cmd,
             cur_hint,
@@ -246,10 +274,10 @@ pub fn refresh_preview(ctrl: &Rc<AppController>) {
 
     let mut first_btn: Option<gtk::ToggleButton> = None;
     for sess in sessions {
-        let pretty = match sess.as_str() {
-            "hyprland" => "Hyprland".to_string(),
-            "steamos" => "SteamOS".to_string(),
-            other => other.to_string(),
+        let pretty = match sess.as_deref() {
+            None => "Default".to_string(),
+            Some("steamos") => "SteamOS".to_string(),
+            Some(other) => other.to_string(),
         };
         let btn = gtk::ToggleButton::builder()
             .label(&pretty)
@@ -262,12 +290,12 @@ pub fn refresh_preview(ctrl: &Rc<AppController>) {
             first_btn = Some(btn.clone());
         }
         let c = ctrl.clone();
-        let sess_name = sess.clone();
+        let sess_opt = sess.clone();
         btn.connect_toggled(move |b| {
             if b.is_active() {
-                let changed = c.state.borrow().preview_session != sess_name;
+                let changed = c.state.borrow().preview_session != sess_opt;
                 if changed {
-                    c.state.borrow_mut().preview_session = sess_name.clone();
+                    c.state.borrow_mut().preview_session = sess_opt.clone();
                     let is_game = matches!(c.state.borrow().active_view, ActiveView::Game(_));
                     if is_game {
                         let c2 = c.clone();

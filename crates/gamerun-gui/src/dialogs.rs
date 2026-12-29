@@ -3,7 +3,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gamerun_core::config::{Config, GameConfig, backups_dir, sanitize_slug};
+use gamerun_core::config::{
+    Config, DEFAULT_PRESET_ID, GameConfig, STEAMOS_SESSION_ID, backups_dir, sanitize_slug,
+};
 use gamerun_core::launchers::steam::{apply_gamerun_launch_options, is_steam_running};
 use gamerun_core::launchers::{LauncherKind, discover_all_games};
 use gtk::gio;
@@ -449,17 +451,17 @@ fn show_confirm_import_dialog(ctrl: &Rc<AppController>, path: PathBuf, imported:
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    let hook_count = imported.hooks.on_start.len() + imported.hooks.on_end.len();
+    let hook_count = imported.hooks.len();
 
     let body = format!(
         "Replace your current configuration with \"{filename}\"?\n\n\
-         Backup contents: {} options, {} presets, {} game profiles, {} session rules, {} lifecycle hook command(s).\n\n\
+         Backup contents: {} options, {} hooks, {} presets, {} game profiles, {} session rules.\n\n\
          A safety copy of your current configuration will be saved to {} before importing.",
         imported.options.len(),
+        hook_count,
         imported.presets.len(),
         imported.games.len(),
         imported.session_rules.len(),
-        hook_count,
         backups_dir().display(),
     );
 
@@ -498,20 +500,27 @@ fn show_confirm_import_dialog(ctrl: &Rc<AppController>, path: PathBuf, imported:
         let save_res = {
             let mut st = c.state.borrow_mut();
             st.config = imported.clone();
+            st.config.ensure_default_preset();
 
             if st
                 .selected_preset_id
                 .as_ref()
                 .is_none_or(|pid| !st.config.presets.contains_key(pid))
             {
-                st.selected_preset_id = st.config.presets.keys().next().cloned();
+                st.selected_preset_id = Some(DEFAULT_PRESET_ID.to_string());
+            }
+
+            if st.selected_session_id != STEAMOS_SESSION_ID
+                && !st.config.session_rules.contains_key(&st.selected_session_id)
+            {
+                st.selected_session_id = STEAMOS_SESSION_ID.to_string();
             }
 
             if let ActiveView::Game(ref key) = st.active_view
                 && key.starts_with("custom:")
                 && !st.config.games.contains_key(key)
             {
-                st.active_view = ActiveView::GlobalDefaults;
+                st.active_view = ActiveView::Presets;
             }
 
             let preferred_uid = st.discovery.selected_steam_user_id.clone();
@@ -552,4 +561,95 @@ fn show_confirm_import_dialog(ctrl: &Rc<AppController>, path: PathBuf, imported:
     });
 
     alert.present(Some(&ctrl.window));
+}
+
+pub fn show_launcher_paths_dialog(ctrl: &Rc<AppController>) {
+    let (steam_override, heroic_override, steam_det, heroic_det) = {
+        let st = ctrl.state.borrow();
+        let steam_det = st
+            .discovery
+            .steam_root
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "Not detected".into());
+        let heroic_det = st
+            .discovery
+            .heroic_config_dir
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "Not detected".into());
+        (
+            st.config.paths.steam_root.clone().unwrap_or_default(),
+            st.config.paths.heroic_config.clone().unwrap_or_default(),
+            steam_det,
+            heroic_det,
+        )
+    };
+
+    let dialog = adw::Dialog::builder()
+        .title("Launcher Paths")
+        .content_width(480)
+        .build();
+
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    let cancel_btn = gtk::Button::with_label("Cancel");
+    let apply_btn = gtk::Button::builder()
+        .label("Apply")
+        .css_classes(["suggested-action"])
+        .build();
+    header.pack_start(&cancel_btn);
+    header.pack_end(&apply_btn);
+    toolbar.add_top_bar(&header);
+
+    let page = adw::PreferencesPage::new();
+    let group = adw::PreferencesGroup::builder()
+        .title("Optional Overrides")
+        .description(esc(&format!(
+            "Leave blank to use auto-detected paths.\nDetected Steam: {steam_det}\nDetected Heroic: {heroic_det}"
+        )))
+        .build();
+
+    let steam_row = adw::EntryRow::builder()
+        .title("Steam Root Override")
+        .text(&steam_override)
+        .build();
+    let heroic_row = adw::EntryRow::builder()
+        .title("Heroic Config Override")
+        .text(&heroic_override)
+        .build();
+
+    group.add(&steam_row);
+    group.add(&heroic_row);
+    page.add(&group);
+    toolbar.set_content(Some(&page));
+    dialog.set_child(Some(&toolbar));
+
+    let d_cancel = dialog.clone();
+    cancel_btn.connect_clicked(move |_| {
+        d_cancel.close();
+    });
+
+    let c = ctrl.clone();
+    let d_apply = dialog.clone();
+    let sr_c = steam_row.clone();
+    let hr_c = heroic_row.clone();
+    apply_btn.connect_clicked(move |_| {
+        let s = sr_c.text().trim().to_string();
+        let h = hr_c.text().trim().to_string();
+        {
+            let mut st = c.state.borrow_mut();
+            st.config.paths.steam_root = if s.is_empty() { None } else { Some(s) };
+            st.config.paths.heroic_config = if h.is_empty() { None } else { Some(h) };
+        }
+        d_apply.close();
+        c.mark_dirty();
+        c.refresh_libraries(false);
+        c.toast("Updated launcher paths");
+    });
+
+    dialog.present(Some(&ctrl.window));
 }

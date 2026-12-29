@@ -1,57 +1,187 @@
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gamerun_core::config::{HookOverrideMode, SessionHooksOverride};
+use gamerun_core::config::{Config, HookDef};
 use gtk::glib;
 use gtk4 as gtk;
 use libadwaita as adw;
 
+use crate::sidebar;
 use crate::state::AppController;
 use crate::style::{
-    WidePreferencesPage, build_clean_combo_row, build_command_list_expander,
-    build_command_list_group, esc, make_icon_label_button, make_pill,
+    WidePreferencesPage, build_command_list_expander, esc, make_icon_label_button, make_pill,
 };
 
 pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let page = WidePreferencesPage::new();
 
-    let (hooks_cfg, session_rules) = {
+    let (ordered_hooks, hook_settings) = {
         let st = ctrl.state.borrow();
-        (st.config.hooks.clone(), st.config.session_rules.clone())
+        (st.ordered_hooks(), st.config.hook_settings.clone())
     };
 
-    // 1. General Lifecycle Hooks settings
-    let global_group = adw::PreferencesGroup::builder()
-        .title("General")
+    // 1. Hook Catalog (mirrors Manage Options)
+    let catalog_group = adw::PreferencesGroup::builder()
+        .title("Hook Catalog")
+        .description(
+            "Define reusable start and stop lifecycle hooks, then enable or disable them per preset. Use ↑ / ↓ to reorder execution.",
+        )
+        .build();
+
+    let new_btn = make_icon_label_button("list-add-symbolic", "New Hook");
+    new_btn.add_css_class("suggested-action");
+    new_btn.set_valign(gtk::Align::Center);
+    {
+        let c = ctrl.clone();
+        new_btn.connect_clicked(move |_| {
+            let new_hook = {
+                let st = c.state.borrow();
+                let mut idx = st.config.hooks.len() + 1;
+                let mut id = format!("hook-{idx}");
+                while st.config.find_hook(&id).is_some() {
+                    idx += 1;
+                    id = format!("hook-{idx}");
+                }
+                HookDef::new(&id, "New Hook")
+            };
+            show_hook_editor_dialog(&c, new_hook, true);
+        });
+    }
+    catalog_group.set_header_suffix(Some(&new_btn));
+
+    let total_hooks = ordered_hooks.len();
+    if total_hooks == 0 {
+        let empty_row = adw::ActionRow::builder()
+            .title("No hooks defined yet")
+            .subtitle(
+                "Click \"New Hook\" to create a reusable start/stop hook (e.g. LACT GPU profile or desktop Game Mode).",
+            )
+            .subtitle_lines(2)
+            .build();
+        empty_row.set_sensitive(false);
+        catalog_group.add(&empty_row);
+    } else {
+        for (pos, (_, hook)) in ordered_hooks.into_iter().enumerate() {
+            let title_markup = format!(
+                "{}  <span size=\"small\" alpha=\"55%\">{}</span>",
+                esc(&hook.name),
+                esc(&hook.id)
+            );
+
+            let mut sub_parts = Vec::new();
+            if let Some(desc) = hook.description.as_deref().filter(|s| !s.trim().is_empty()) {
+                sub_parts.push(desc.to_string());
+            }
+            sub_parts.push(format_hook_counts(&hook));
+            let subtitle = sub_parts.join(" · ");
+
+            let row = adw::ActionRow::builder()
+                .title(title_markup)
+                .subtitle(esc(&subtitle))
+                .title_lines(2)
+                .subtitle_lines(2)
+                .activatable(true)
+                .build();
+
+            if !hook.on_start.is_empty() {
+                row.add_suffix(&make_pill("Start", Some("gamerun-pill-accent")));
+            }
+            if !hook.on_end.is_empty() {
+                row.add_suffix(&make_pill("End", Some("gamerun-pill-success")));
+            }
+
+            if total_hooks > 1 {
+                let up_btn = gtk::Button::builder()
+                    .icon_name("go-up-symbolic")
+                    .tooltip_text("Move earlier")
+                    .valign(gtk::Align::Center)
+                    .css_classes(["flat"])
+                    .sensitive(pos > 0)
+                    .build();
+                {
+                    let c = ctrl.clone();
+                    let hid = hook.id.clone();
+                    up_btn.connect_clicked(move |_| {
+                        if move_hook(&mut c.state.borrow_mut().config, &hid, -1) {
+                            c.mark_dirty();
+                            let c2 = c.clone();
+                            glib::idle_add_local_once(move || c2.rebuild_current_view());
+                        }
+                    });
+                }
+
+                let down_btn = gtk::Button::builder()
+                    .icon_name("go-down-symbolic")
+                    .tooltip_text("Move later")
+                    .valign(gtk::Align::Center)
+                    .css_classes(["flat"])
+                    .sensitive(pos + 1 < total_hooks)
+                    .build();
+                {
+                    let c = ctrl.clone();
+                    let hid = hook.id.clone();
+                    down_btn.connect_clicked(move |_| {
+                        if move_hook(&mut c.state.borrow_mut().config, &hid, 1) {
+                            c.mark_dirty();
+                            let c2 = c.clone();
+                            glib::idle_add_local_once(move || c2.rebuild_current_view());
+                        }
+                    });
+                }
+
+                row.add_suffix(&up_btn);
+                row.add_suffix(&down_btn);
+            }
+
+            let edit_btn = gtk::Button::builder()
+                .icon_name("document-edit-symbolic")
+                .tooltip_text("Edit hook")
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build();
+            let del_btn = gtk::Button::builder()
+                .icon_name("user-trash-symbolic")
+                .tooltip_text("Delete hook")
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .build();
+
+            {
+                let c = ctrl.clone();
+                let h = hook.clone();
+                edit_btn.connect_clicked(move |_| show_hook_editor_dialog(&c, h.clone(), false));
+            }
+            {
+                let c = ctrl.clone();
+                let h = hook.clone();
+                row.connect_activated(move |_| show_hook_editor_dialog(&c, h.clone(), false));
+            }
+            {
+                let c = ctrl.clone();
+                let hid = hook.id.clone();
+                let hname = hook.name.clone();
+                del_btn.connect_clicked(move |_| show_delete_hook_alert(&c, &hid, &hname));
+            }
+
+            row.add_suffix(&edit_btn);
+            row.add_suffix(&del_btn);
+            catalog_group.add(&row);
+        }
+    }
+
+    page.add(&catalog_group);
+
+    // 2. Execution Settings (timing & safety limits)
+    let settings_group = adw::PreferencesGroup::builder()
+        .title("Execution Settings")
         .description(
             "Commands run sequentially when the first game launches and after the last active game exits. Failing or timed-out commands are skipped automatically.",
         )
         .build();
 
-    let hooks_en_row = adw::SwitchRow::builder()
-        .title("Enable Lifecycle Hooks")
-        .subtitle("Run On Game Start and On Game End commands globally")
-        .subtitle_lines(2)
-        .active(hooks_cfg.enabled)
-        .build();
-    {
-        let c = ctrl.clone();
-        hooks_en_row.connect_active_notify(move |sw| {
-            let active = sw.is_active();
-            {
-                let mut st = c.state.borrow_mut();
-                if st.config.hooks.enabled == active {
-                    return;
-                }
-                st.config.hooks.enabled = active;
-            }
-            c.mark_dirty();
-        });
-    }
-    global_group.add(&hooks_en_row);
-
     let delay_adj = gtk::Adjustment::new(
-        hooks_cfg.end_delay_ms as f64,
+        hook_settings.end_delay_ms as f64,
         0.0,
         60_000.0,
         500.0,
@@ -71,18 +201,18 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
             let val = sr.value().round().max(0.0) as u64;
             {
                 let mut st = c.state.borrow_mut();
-                if st.config.hooks.end_delay_ms == val {
+                if st.config.hook_settings.end_delay_ms == val {
                     return;
                 }
-                st.config.hooks.end_delay_ms = val;
+                st.config.hook_settings.end_delay_ms = val;
             }
             c.mark_dirty();
         });
     }
-    global_group.add(&delay_row);
+    settings_group.add(&delay_row);
 
     let timeout_adj = gtk::Adjustment::new(
-        hooks_cfg.command_timeout_ms as f64,
+        hook_settings.command_timeout_ms as f64,
         500.0,
         60_000.0,
         500.0,
@@ -104,255 +234,110 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
             let val = sr.value().round().max(100.0) as u64;
             {
                 let mut st = c.state.borrow_mut();
-                if st.config.hooks.command_timeout_ms == val {
+                if st.config.hook_settings.command_timeout_ms == val {
                     return;
                 }
-                st.config.hooks.command_timeout_ms = val;
+                st.config.hook_settings.command_timeout_ms = val;
             }
             c.mark_dirty();
         });
     }
-    global_group.add(&timeout_row);
-    page.add(&global_group);
-
-    // 2. Global On Game Start (dedicated PreferencesGroup)
-    let on_start_group = build_command_list_group(
-        "On Game Start",
-        Some("Run via `sh -c` in order when the first game launches."),
-        "command -v lact >/dev/null 2>&1 && lact cli profile set Gaming",
-        &hooks_cfg.on_start,
-        {
-            let c = ctrl.clone();
-            Rc::new(move |cmds| {
-                c.state.borrow_mut().config.hooks.on_start = cmds;
-                c.mark_dirty();
-            })
-        },
-        {
-            let c = ctrl.clone();
-            Rc::new(move || c.rebuild_current_view())
-        },
-    );
-    page.add(&on_start_group);
-
-    // 3. Global On Game End (dedicated PreferencesGroup)
-    let on_end_group = build_command_list_group(
-        "On Game End",
-        Some("Run via `sh -c` in order after the last active game exits."),
-        "command -v lact >/dev/null 2>&1 && lact cli profile set Default",
-        &hooks_cfg.on_end,
-        {
-            let c = ctrl.clone();
-            Rc::new(move |cmds| {
-                c.state.borrow_mut().config.hooks.on_end = cmds;
-                c.mark_dirty();
-            })
-        },
-        {
-            let c = ctrl.clone();
-            Rc::new(move || c.rebuild_current_view())
-        },
-    );
-    page.add(&on_end_group);
-
-    // 2. Per-Session Hook Overrides
-    let sessions_header = adw::PreferencesGroup::builder()
-        .title("Per-Session Overrides")
-        .description(
-            "Disable, append to, or replace Global hooks for specific desktop sessions (e.g. disable hooks on SteamOS, add extra hooks on Hyprland).",
-        )
-        .build();
-
-    let add_sess_btn = make_icon_label_button("list-add-symbolic", "Add Session");
-    add_sess_btn.add_css_class("flat");
-    add_sess_btn.set_valign(gtk::Align::Center);
-    {
-        let c = ctrl.clone();
-        add_sess_btn.connect_clicked(move |_| show_add_hook_session_dialog(&c));
-    }
-    sessions_header.set_header_suffix(Some(&add_sess_btn));
-
-    if session_rules.is_empty() {
-        let empty = adw::ActionRow::builder()
-            .title("No sessions configured yet")
-            .subtitle("Click \"Add Session\" above to override or disable hooks for a session like `steamos` or `hyprland`.")
-            .subtitle_lines(2)
-            .build();
-        empty.set_sensitive(false);
-        sessions_header.add(&empty);
-        page.add(&sessions_header);
-        return page.upcast();
-    }
-
-    page.add(&sessions_header);
-
-    for (session_name, rule) in session_rules {
-        let hooks_ov = rule.hooks.clone();
-        let (policy_idx, badge_text, badge_cls, is_custom_cmds) = match &hooks_ov {
-            None => (0u32, "Inherits Global", None, false),
-            Some(h) if h.enabled == Some(false) => {
-                (1u32, "Disabled", Some("gamerun-pill-warning"), false)
-            }
-            Some(h) if h.mode == HookOverrideMode::Replace => {
-                (3u32, "Replace", Some("gamerun-pill-accent"), true)
-            }
-            Some(_) => (2u32, "Append", Some("gamerun-pill-accent"), true),
-        };
-
-        let group = adw::PreferencesGroup::builder()
-            .title(esc(&format!("Session: {session_name}")))
-            .build();
-        group.set_header_suffix(Some(&make_pill(badge_text, badge_cls)));
-
-        let policy_labels = vec![
-            "Inherit Global".to_string(),
-            "Disable Hooks".to_string(),
-            "Append to Global".to_string(),
-            "Replace Global".to_string(),
-        ];
-        let policy_row = build_clean_combo_row(
-            "Hooks Policy",
-            Some("How Global lifecycle hooks behave in this session"),
-            &policy_labels,
-            policy_idx,
-        );
-        {
-            let c = ctrl.clone();
-            let sname = session_name.clone();
-            policy_row.connect_selected_notify(move |combo| {
-                let sel = combo.selected();
-                if sel == policy_idx {
-                    return;
-                }
-                {
-                    let mut st = c.state.borrow_mut();
-                    if let Some(r) = st.config.session_rules.get_mut(&sname) {
-                        let prev = r.hooks.clone().unwrap_or_default();
-                        r.hooks = match sel {
-                            0 => None,
-                            1 => Some(SessionHooksOverride {
-                                enabled: Some(false),
-                                mode: HookOverrideMode::Append,
-                                end_delay_ms: None,
-                                on_start: Vec::new(),
-                                on_end: Vec::new(),
-                            }),
-                            2 => Some(SessionHooksOverride {
-                                enabled: Some(true),
-                                mode: HookOverrideMode::Append,
-                                end_delay_ms: prev.end_delay_ms,
-                                on_start: prev.on_start,
-                                on_end: prev.on_end,
-                            }),
-                            3 => Some(SessionHooksOverride {
-                                enabled: Some(true),
-                                mode: HookOverrideMode::Replace,
-                                end_delay_ms: prev.end_delay_ms,
-                                on_start: prev.on_start,
-                                on_end: prev.on_end,
-                            }),
-                            _ => None,
-                        };
-                    }
-                }
-                c.mark_dirty();
-                let c2 = c.clone();
-                glib::idle_add_local_once(move || c2.rebuild_current_view());
-            });
-        }
-        group.add(&policy_row);
-
-        if is_custom_cmds {
-            let cur_h = hooks_ov.unwrap_or_default();
-
-            let delay_text = cur_h
-                .end_delay_ms
-                .map(|d| d.to_string())
-                .unwrap_or_default();
-            let delay_row = adw::EntryRow::builder()
-                .title("End Delay Override (ms, blank = inherit global)")
-                .text(&delay_text)
-                .build();
-            {
-                let c = ctrl.clone();
-                let sname = session_name.clone();
-                delay_row.connect_changed(move |entry| {
-                    let t = entry.text().trim().to_string();
-                    let parsed = if t.is_empty() {
-                        None
-                    } else {
-                        t.parse::<u64>().ok()
-                    };
-                    if let Some(r) = c.state.borrow_mut().config.session_rules.get_mut(&sname)
-                        && let Some(h) = r.hooks.as_mut()
-                    {
-                        if h.end_delay_ms == parsed {
-                            return;
-                        }
-                        h.end_delay_ms = parsed;
-                    }
-                    c.mark_dirty();
-                });
-            }
-            group.add(&delay_row);
-
-            group.add(&build_command_list_expander(
-                "On Game Start",
-                "Session start commands",
-                "command -v caelestia >/dev/null 2>&1 && caelestia shell gameMode enable",
-                &cur_h.on_start,
-                {
-                    let c = ctrl.clone();
-                    let sname = session_name.clone();
-                    Rc::new(move |cmds| {
-                        if let Some(r) = c.state.borrow_mut().config.session_rules.get_mut(&sname)
-                            && let Some(h) = r.hooks.as_mut()
-                        {
-                            h.on_start = cmds;
-                        }
-                        c.mark_dirty();
-                    })
-                },
-                {
-                    let c = ctrl.clone();
-                    Rc::new(move || c.rebuild_current_view())
-                },
-            ));
-
-            group.add(&build_command_list_expander(
-                "On Game End",
-                "Session end commands",
-                "command -v caelestia >/dev/null 2>&1 && caelestia shell gameMode disable",
-                &cur_h.on_end,
-                {
-                    let c = ctrl.clone();
-                    let sname = session_name.clone();
-                    Rc::new(move |cmds| {
-                        if let Some(r) = c.state.borrow_mut().config.session_rules.get_mut(&sname)
-                            && let Some(h) = r.hooks.as_mut()
-                        {
-                            h.on_end = cmds;
-                        }
-                        c.mark_dirty();
-                    })
-                },
-                {
-                    let c = ctrl.clone();
-                    Rc::new(move || c.rebuild_current_view())
-                },
-            ));
-        }
-
-        page.add(&group);
-    }
+    settings_group.add(&timeout_row);
+    page.add(&settings_group);
 
     page.upcast()
 }
 
-fn show_add_hook_session_dialog(ctrl: &Rc<AppController>) {
+pub fn format_hook_counts(hook: &HookDef) -> String {
+    let s = hook.on_start.len();
+    let e = hook.on_end.len();
+    match (s, e) {
+        (0, 0) => "No commands".to_string(),
+        (s, 0) => format!("{s} start command{}", if s == 1 { "" } else { "s" }),
+        (0, e) => format!("{e} end command{}", if e == 1 { "" } else { "s" }),
+        (s, e) => format!("{s} start · {e} end"),
+    }
+}
+
+fn move_hook(config: &mut Config, hook_id: &str, delta: isize) -> bool {
+    let mut entries: Vec<(usize, i32, String)> = config
+        .hooks
+        .iter()
+        .enumerate()
+        .map(|(idx, h)| (idx, h.priority, h.id.clone()))
+        .collect();
+    entries.sort_by_key(|(idx, prio, _)| (*prio, *idx));
+
+    let Some(cur_pos) = entries.iter().position(|(_, _, id)| id == hook_id) else {
+        return false;
+    };
+    let target_pos = cur_pos as isize + delta;
+    if target_pos < 0 || (target_pos as usize) >= entries.len() {
+        return false;
+    }
+    entries.swap(cur_pos, target_pos as usize);
+
+    let mut reordered: Vec<HookDef> = Vec::with_capacity(entries.len());
+    for (rank, (_, _, id)) in entries.into_iter().enumerate() {
+        if let Some(mut h) = config.find_hook(&id).cloned() {
+            h.priority = (rank as i32) * 10;
+            reordered.push(h);
+        }
+    }
+    config.hooks = reordered;
+    true
+}
+
+fn next_hook_priority(config: &Config) -> i32 {
+    config
+        .hooks
+        .iter()
+        .map(|h| h.priority)
+        .max()
+        .map(|m| m + 10)
+        .unwrap_or(0)
+}
+
+fn show_delete_hook_alert(ctrl: &Rc<AppController>, hook_id: &str, hook_name: &str) {
+    let refs = ctrl.state.borrow().config.count_hook_references(hook_id);
+    let body = if refs.total() > 0 {
+        format!(
+            "\"{hook_name}\" ({hook_id}) is referenced by {} preset(s), {} game(s), and {} session rule(s).\n\nDeleting it will clean up all orphan references.",
+            refs.presets, refs.games, refs.session_rules
+        )
+    } else {
+        format!("Delete hook \"{hook_name}\" ({hook_id})? No presets, games, or session rules reference it.")
+    };
+
+    let alert = adw::AlertDialog::builder()
+        .heading("Delete Hook?")
+        .body(&body)
+        .default_response("cancel")
+        .close_response("cancel")
+        .build();
+    alert.add_response("cancel", "Cancel");
+    alert.add_response("delete", "Delete & Clean Up");
+    alert.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+
+    let c = ctrl.clone();
+    let hid = hook_id.to_string();
+    alert.connect_response(None, move |_, resp| {
+        if resp == "delete" {
+            c.state.borrow_mut().config.delete_hook_and_cleanup(&hid);
+            c.mark_dirty();
+            sidebar::rebuild_games_list(&c);
+            c.rebuild_current_view();
+            c.toast(&format!("Deleted hook '{hid}'"));
+        }
+    });
+    alert.present(Some(&ctrl.window));
+}
+
+fn show_hook_editor_dialog(ctrl: &Rc<AppController>, initial: HookDef, is_new: bool) {
     let dialog = adw::Dialog::builder()
-        .title("Add Session Override")
-        .content_width(420)
+        .title(if is_new { "New Hook" } else { "Edit Hook" })
+        .content_width(600)
+        .content_height(620)
         .build();
 
     let toolbar = adw::ToolbarView::new();
@@ -361,91 +346,210 @@ fn show_add_hook_session_dialog(ctrl: &Rc<AppController>) {
         .show_end_title_buttons(false)
         .build();
     let cancel_btn = gtk::Button::with_label("Cancel");
-    let add_btn = gtk::Button::builder()
-        .label("Add")
+    let save_btn = gtk::Button::builder()
+        .label(if is_new { "Create Hook" } else { "Save Hook" })
         .css_classes(["suggested-action"])
-        .sensitive(false)
         .build();
     header.pack_start(&cancel_btn);
-    header.pack_end(&add_btn);
+    header.pack_end(&save_btn);
     toolbar.add_top_bar(&header);
 
+    let original_id = initial.id.clone();
+    let draft = Rc::new(RefCell::new(initial));
+    let content_bin = adw::Bin::new();
+    let error_banner = adw::Banner::builder().revealed(false).build();
+
+    let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    wrapper.append(&error_banner);
+    content_bin.set_vexpand(true);
+    wrapper.append(&content_bin);
+    toolbar.set_content(Some(&wrapper));
+    dialog.set_child(Some(&toolbar));
+
+    type RebuildCallback = Rc<RefCell<Option<Rc<dyn Fn()>>>>;
+    let rebuild_fn: RebuildCallback = Rc::new(RefCell::new(None));
+    {
+        let rebuild_cell = rebuild_fn.clone();
+        let draft_rc = draft.clone();
+        let bin_rc = content_bin.clone();
+
+        let func: Rc<dyn Fn()> = Rc::new(move || {
+            let trigger_rebuild: Rc<dyn Fn()> = {
+                let rc = rebuild_cell.clone();
+                Rc::new(move || {
+                    let rc2 = rc.clone();
+                    glib::idle_add_local_once(move || {
+                        if let Some(f) = rc2.borrow().as_ref().cloned() {
+                            f();
+                        }
+                    });
+                })
+            };
+
+            let page = build_hook_editor_page(&draft_rc, trigger_rebuild);
+            bin_rc.set_child(Some(&page));
+        });
+
+        *rebuild_fn.borrow_mut() = Some(func.clone());
+        func();
+    }
+
+    let d_cancel = dialog.clone();
+    cancel_btn.connect_clicked(move |_| {
+        d_cancel.close();
+    });
+
+    let c = ctrl.clone();
+    let d_save = dialog.clone();
+    let draft_save = draft.clone();
+    let err_b = error_banner.clone();
+    save_btn.connect_clicked(move |_| {
+        let mut hook = draft_save.borrow().clone();
+        hook.id = hook.id.trim().to_string();
+        hook.name = hook.name.trim().to_string();
+
+        if hook.id.is_empty() {
+            err_b.set_title("Hook ID cannot be empty.");
+            err_b.set_revealed(true);
+            return;
+        }
+        if hook.name.is_empty() {
+            hook.name = hook.id.clone();
+        }
+
+        {
+            let mut st = c.state.borrow_mut();
+            if is_new {
+                if st.config.find_hook(&hook.id).is_some() {
+                    err_b.set_title(&format!("Hook ID '{}' already exists.", hook.id));
+                    err_b.set_revealed(true);
+                    return;
+                }
+                hook.priority = next_hook_priority(&st.config);
+                st.config.hooks.push(hook.clone());
+            } else {
+                if hook.id != original_id {
+                    if st.config.find_hook(&hook.id).is_some() {
+                        err_b.set_title(&format!("Hook ID '{}' already exists.", hook.id));
+                        err_b.set_revealed(true);
+                        return;
+                    }
+                    st.config.rename_hook_id(&original_id, &hook.id);
+                }
+                if let Some(existing) = st.config.find_hook_mut(&hook.id) {
+                    *existing = hook.clone();
+                }
+            }
+        }
+
+        d_save.close();
+        c.mark_dirty();
+        c.rebuild_current_view();
+        c.toast(if is_new {
+            "Created hook"
+        } else {
+            "Updated hook"
+        });
+    });
+
+    dialog.present(Some(&ctrl.window));
+}
+
+fn build_hook_editor_page(
+    draft: &Rc<RefCell<HookDef>>,
+    trigger_rebuild: Rc<dyn Fn()>,
+) -> adw::PreferencesPage {
+    let snap = draft.borrow().clone();
     let page = adw::PreferencesPage::new();
-    let group = adw::PreferencesGroup::builder()
+
+    // 1. Identity & Metadata
+    let meta_group = adw::PreferencesGroup::builder().title("General").build();
+
+    let id_row = adw::EntryRow::builder()
+        .title("Hook ID")
+        .text(&snap.id)
+        .build();
+    {
+        let d = draft.clone();
+        id_row.connect_changed(move |e| d.borrow_mut().id = e.text().to_string());
+    }
+    meta_group.add(&id_row);
+
+    let name_row = adw::EntryRow::builder()
+        .title("Display Name")
+        .text(&snap.name)
+        .build();
+    {
+        let d = draft.clone();
+        name_row.connect_changed(move |e| d.borrow_mut().name = e.text().to_string());
+    }
+    meta_group.add(&name_row);
+
+    let desc_row = adw::EntryRow::builder()
+        .title("Description")
+        .text(snap.description.as_deref().unwrap_or(""))
+        .build();
+    {
+        let d = draft.clone();
+        desc_row.connect_changed(move |e| {
+            let t = e.text().to_string();
+            d.borrow_mut().description = if t.trim().is_empty() { None } else { Some(t) };
+        });
+    }
+    meta_group.add(&desc_row);
+    page.add(&meta_group);
+
+    // 2. CLI Flag
+    let beh_group = adw::PreferencesGroup::builder()
+        .title("CLI")
+        .build();
+
+    let flag_row = adw::EntryRow::builder()
+        .title("CLI Flag (optional)")
+        .text(snap.cli_flag.as_deref().unwrap_or(""))
+        .build();
+    {
+        let d = draft.clone();
+        flag_row.connect_changed(move |e| {
+            let clean = e.text().trim().trim_start_matches('-').to_string();
+            d.borrow_mut().cli_flag = if clean.is_empty() { None } else { Some(clean) };
+        });
+    }
+    beh_group.add(&flag_row);
+    page.add(&beh_group);
+
+    // 3. Commands
+    let cmds_group = adw::PreferencesGroup::builder()
+        .title("Shell Commands")
         .description(
-            "Enter a session name (e.g. `hyprland`, `steamos`, or a custom `--session` value).",
+            "Executed via `sh -c` in order. Placeholders supported: {home}, {session}, {game}.",
         )
         .build();
 
-    let name_row = adw::EntryRow::builder().title("Session Name").build();
-    {
-        let ab = add_btn.clone();
-        name_row.connect_changed(move |e| ab.set_sensitive(!e.text().trim().is_empty()));
-    }
-    group.add(&name_row);
+    cmds_group.add(&build_command_list_expander(
+        "On Game Start",
+        "Run when the first active game launches",
+        "command -v lact >/dev/null 2>&1 && lact cli profile set Gaming",
+        &snap.on_start,
+        {
+            let d = draft.clone();
+            Rc::new(move |cmds| d.borrow_mut().on_start = cmds)
+        },
+        trigger_rebuild.clone(),
+    ));
 
-    let quick_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    quick_box.set_margin_top(8);
-    quick_box.set_margin_bottom(8);
-    quick_box.set_margin_start(12);
-    quick_box.set_margin_end(12);
-    quick_box.append(
-        &gtk::Label::builder()
-            .label("Quick fill:")
-            .css_classes(["dim-label", "caption"])
-            .build(),
-    );
-    for preset_sess in ["hyprland", "steamos"] {
-        let chip = gtk::Button::builder()
-            .label(preset_sess)
-            .css_classes(["pill", "flat"])
-            .build();
-        let nr = name_row.clone();
-        chip.connect_clicked(move |_| nr.set_text(preset_sess));
-        quick_box.append(&chip);
-    }
-    let quick_row = gtk::ListBoxRow::builder()
-        .activatable(false)
-        .selectable(false)
-        .child(&quick_box)
-        .build();
-    group.add(&quick_row);
+    cmds_group.add(&build_command_list_expander(
+        "On Game End",
+        "Run after the last active game exits",
+        "command -v lact >/dev/null 2>&1 && lact cli profile set Default",
+        &snap.on_end,
+        {
+            let d = draft.clone();
+            Rc::new(move |cmds| d.borrow_mut().on_end = cmds)
+        },
+        trigger_rebuild,
+    ));
 
-    page.add(&group);
-    toolbar.set_content(Some(&page));
-    dialog.set_child(Some(&toolbar));
-
-    let dc = dialog.clone();
-    cancel_btn.connect_clicked(move |_| {
-        dc.close();
-    });
-
-    let do_add: Rc<dyn Fn()> = {
-        let c = ctrl.clone();
-        let nr = name_row.clone();
-        let ds = dialog.clone();
-        Rc::new(move || {
-            let name = nr.text().trim().to_string();
-            if name.is_empty() {
-                return;
-            }
-            c.state
-                .borrow_mut()
-                .config
-                .session_rules
-                .entry(name.clone())
-                .or_default();
-            ds.close();
-            c.mark_dirty();
-            c.rebuild_current_view();
-            c.toast(&format!("Added session '{name}'"));
-        })
-    };
-
-    let a1 = do_add.clone();
-    add_btn.connect_clicked(move |_| a1());
-    let a2 = do_add.clone();
-    name_row.connect_entry_activated(move |_| a2());
-
-    dialog.present(Some(&ctrl.window));
+    page.add(&cmds_group);
+    page
 }

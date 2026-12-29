@@ -2,10 +2,11 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gamerun_core::config::{OptionKind, OverrideValue};
+use gamerun_core::config::{DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME, OptionKind, OverrideValue};
 use gamerun_core::launchers::LauncherKind;
 use gamerun_core::resolve::{
-    ResolutionSource, ResolveRequest, ResolvedOption, RuntimeContext, resolve_command,
+    ResolutionSource, ResolveRequest, ResolvedHook, ResolvedOption, RuntimeContext,
+    resolve_command,
 };
 use gtk::glib;
 use gtk4 as gtk;
@@ -19,6 +20,8 @@ use crate::style::{
     choice_display_labels, esc, format_bytes, make_icon_label_button, make_pill,
 };
 
+use crate::views::hooks::format_hook_counts;
+
 pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
     let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
@@ -30,11 +33,12 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         game_cfg,
         override_count,
         resolved_map,
-        preview_session,
+        resolved_hook_map,
         grouped,
+        ordered_hooks,
         preset_ids,
         preset_labels,
-        global_preset,
+        preset_names,
         heroic_banner_dismissed,
     ) = {
         let st = ctrl.state.borrow();
@@ -67,7 +71,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         let resolved = resolve_command(
             &st.config,
             &ResolveRequest {
-                session_override: Some(st.preview_session.clone()),
+                session_override: st.preview_session.clone(),
                 game_override: Some(game_key.to_string()),
                 game_cmd: vec!["%command%".to_string()],
                 ..Default::default()
@@ -79,18 +83,35 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
             .into_iter()
             .map(|ro| (ro.option_id.clone(), ro))
             .collect();
+        let resolved_hook_map: HashMap<String, ResolvedHook> = resolved
+            .resolved_hooks
+            .into_iter()
+            .map(|rh| (rh.hook_id.clone(), rh))
+            .collect();
 
-        let global_preset = st.config.defaults.effective_preset().map(ToOwned::to_owned);
-        let inherit_label = match &global_preset {
-            Some(gp) => format!("None (Global: {gp})"),
-            None => "None (Global)".to_string(),
-        };
+        let default_name = st
+            .config
+            .presets
+            .get(DEFAULT_PRESET_ID)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| DEFAULT_PRESET_NAME.to_string());
         let mut p_ids = vec![String::new()];
-        let mut p_labels = vec![inherit_label];
-        for (id, p) in &st.config.presets {
-            p_ids.push(id.clone());
-            p_labels.push(format!("{} ({id})", p.name));
+        let mut p_labels = vec![default_name];
+        for id in st.config.ordered_preset_ids() {
+            if id == DEFAULT_PRESET_ID {
+                continue;
+            }
+            if let Some(p) = st.config.presets.get(&id) {
+                p_ids.push(id.clone());
+                p_labels.push(format!("{} ({id})", p.name));
+            }
         }
+        let preset_names: HashMap<String, String> = st
+            .config
+            .presets
+            .iter()
+            .map(|(id, p)| (id.clone(), p.name.clone()))
+            .collect();
 
         (
             discovered,
@@ -100,15 +121,15 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
             game_cfg,
             override_count,
             resolved_map,
-            st.preview_session.clone(),
+            resolved_hook_map,
             st.grouped_options(),
+            st.ordered_hooks(),
             p_ids,
             p_labels,
-            global_preset,
+            preset_names,
             st.heroic_banner_dismissed,
         )
     };
-    let _ = global_preset;
 
     // Dismissible Heroic banner
     if launcher == LauncherKind::Heroic && !heroic_banner_dismissed {
@@ -275,18 +296,15 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         reset_all_btn.connect_clicked(move |_| {
             {
                 let mut st = c.state.borrow_mut();
-                if launcher == LauncherKind::Custom {
-                    if let Some(gc) = st.config.games.get_mut(&gkey) {
-                        gc.preset = None;
-                        gc.overrides.clear();
-                        gc.custom_env.clear();
-                        gc.custom_outer_wrappers.clear();
-                        gc.custom_inner_wrappers.clear();
-                        gc.custom_game_args.clear();
-                    }
-                } else {
-                    st.config.games.remove(&gkey);
+                if let Some(gc) = st.config.games.get_mut(&gkey) {
+                    gc.overrides.clear();
+                    gc.hook_overrides.clear();
+                    gc.custom_env.clear();
+                    gc.custom_outer_wrappers.clear();
+                    gc.custom_inner_wrappers.clear();
+                    gc.custom_game_args.clear();
                 }
+                prune_if_empty(&mut st.config, &gkey, launcher);
             }
             c.mark_dirty();
             sidebar::rebuild_games_list(&c);
@@ -325,7 +343,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                     c_in.state.borrow_mut().config.games.remove(&g_in);
                     c_in.mark_dirty();
                     c_in.refresh_libraries(false);
-                    c_in.navigate_to(ActiveView::GlobalDefaults);
+                    c_in.navigate_to(ActiveView::Presets);
                     c_in.toast(&format!("Deleted {g_in}"));
                 }
             });
@@ -339,27 +357,87 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
     hero_group.add(&hero_card);
     page.add(&hero_group);
 
-    // 2. Active Preset & Custom Display Name
-    let profile_group = adw::PreferencesGroup::builder().title("Profile").build();
+    // 2. OptiScaler & FSR 4 per-game setup (first section above Launch Profile)
+    let opti_group = crate::views::optiscaler::build_game_section(
+        ctrl,
+        game_key,
+        &display_name,
+        launcher,
+        discovered.as_ref().and_then(|d| d.install_dir.as_deref()),
+    );
+    page.add(&opti_group);
 
-    let cur_preset = game_cfg.effective_preset().unwrap_or("").to_string();
+    let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
+    sep.set_margin_top(4);
+    sep.set_margin_bottom(4);
+    page.add(&sep);
+
+    // 3. Launch Profile (flush-left parent section containing Active Preset + all option/hook/custom subsections)
+    let profile_section = gtk::Box::new(gtk::Orientation::Vertical, 14);
+
+    let profile_header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    profile_header.set_margin_top(2);
+    profile_header.set_margin_bottom(2);
+
+    let prof_text = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    prof_text.set_hexpand(true);
+    prof_text.set_valign(gtk::Align::Center);
+
+    let prof_title_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let prof_title = gtk::Label::builder()
+        .label("Launch Profile")
+        .xalign(0.0)
+        .css_classes(["title-2"])
+        .build();
+    let ov_pill = if override_count > 0 {
+        make_pill(
+            &format!(
+                "{override_count} override{}",
+                if override_count == 1 { "" } else { "s" }
+            ),
+            Some("gamerun-pill-success"),
+        )
+    } else {
+        make_pill("Preset only", None)
+    };
+    prof_title_row.append(&prof_title);
+    prof_title_row.append(&ov_pill);
+
+    let prof_sub = gtk::Label::builder()
+        .label("Base launch preset for this game; per-game overrides below apply on top")
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    prof_text.append(&prof_title_row);
+    prof_text.append(&prof_sub);
+
+    let cur_preset = match game_cfg.effective_preset() {
+        Some(DEFAULT_PRESET_ID) | None => String::new(),
+        Some(other) => other.to_string(),
+    };
     let sel_p = preset_ids
         .iter()
         .position(|id| id == &cur_preset)
         .unwrap_or(0);
-    let preset_row = build_clean_combo_row(
-        "Active Preset",
-        Some("Preset overrides apply above Global Defaults and below Game Overrides"),
-        &preset_labels,
-        sel_p as u32,
-    );
+
+    let preset_picker_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    preset_picker_box.set_valign(gtk::Align::Center);
+    let preset_lbl = gtk::Label::builder()
+        .label("Preset")
+        .css_classes(["caption", "dim-label"])
+        .build();
+    let p_refs: Vec<&str> = preset_labels.iter().map(String::as_str).collect();
+    let preset_dd = gtk::DropDown::new(Some(gtk::StringList::new(&p_refs)), gtk::Expression::NONE);
+    preset_dd.set_selected(sel_p as u32);
+    preset_dd.set_tooltip_text(Some("Select base preset for this game"));
     {
         let c = ctrl.clone();
         let gkey = game_key.to_string();
         let dname = display_name.clone();
         let ids = preset_ids.clone();
-        preset_row.connect_selected_notify(move |combo| {
-            let idx = combo.selected() as usize;
+        preset_dd.connect_selected_notify(move |dd| {
+            let idx = dd.selected() as usize;
             if let Some(pid) = ids.get(idx) {
                 let next = if pid.is_empty() {
                     None
@@ -391,9 +469,15 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
             }
         });
     }
-    profile_group.add(&preset_row);
+    preset_picker_box.append(&preset_lbl);
+    preset_picker_box.append(&preset_dd);
+
+    profile_header.append(&prof_text);
+    profile_header.append(&preset_picker_box);
+    profile_section.append(&profile_header);
 
     if launcher == LauncherKind::Custom {
+        let custom_meta_group = adw::PreferencesGroup::new();
         let name_row = adw::EntryRow::builder()
             .title("Display Name")
             .text(&display_name)
@@ -410,18 +494,17 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
             c.mark_dirty();
             sidebar::rebuild_games_list(&c);
         });
-        profile_group.add(&name_row);
+        custom_meta_group.add(&name_row);
+        profile_section.append(&custom_meta_group);
     }
 
-    page.add(&profile_group);
-
-    // 3. Dynamic Options grouped by `group`
+    // Dynamic Options subsections grouped by `group`
     if grouped.is_empty() {
         let empty_group = adw::PreferencesGroup::builder()
             .title("Options")
             .description("No options defined in config.toml yet. Add options under Manage Options.")
             .build();
-        page.add(&empty_group);
+        profile_section.append(&empty_group);
     } else {
         for (group_name, opts) in grouped {
             let group = adw::PreferencesGroup::builder()
@@ -435,9 +518,15 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                 let is_overridden = game_cfg.overrides.contains_key(&opt.id);
 
                 let (prov_text, prov_class) = match &ro.pre_session_source {
-                    ResolutionSource::Global => ("Global".to_string(), None),
+                    ResolutionSource::Preset(pid) if pid == DEFAULT_PRESET_ID => {
+                        ("Default".to_string(), None)
+                    }
                     ResolutionSource::Preset(pid) => {
-                        (format!("Preset: {pid}"), Some("gamerun-pill-accent"))
+                        let pname = preset_names
+                            .get(pid)
+                            .map(String::as_str)
+                            .unwrap_or(pid.as_str());
+                        (format!("Preset: {pname}"), Some("gamerun-pill-accent"))
                     }
                     ResolutionSource::GameOverride => {
                         ("Override".to_string(), Some("gamerun-pill-success"))
@@ -448,9 +537,6 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                 let mut sub_parts: Vec<String> = Vec::new();
                 if let Some(desc) = opt.description.as_deref().filter(|s| !s.trim().is_empty()) {
                     sub_parts.push(desc.to_string());
-                }
-                if !ro.active_in_session {
-                    sub_parts.push(format!("Inactive in {preview_session}"));
                 }
                 if matches!(
                     ro.source,
@@ -566,11 +652,113 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                 }
             }
 
-            page.add(&group);
+            profile_section.append(&group);
         }
     }
 
-    // 4. Custom Additions (env + outer/inner wrappers + game args)
+    // Lifecycle Hooks subsection (inherited from active preset, overridable per game)
+    if !ordered_hooks.is_empty() {
+        let hooks_group = adw::PreferencesGroup::builder()
+            .title("Lifecycle Hooks")
+            .description("Inherited from the active preset. Toggle to override for this game.")
+            .build();
+
+        for (_, hook) in &ordered_hooks {
+            let Some(rh) = resolved_hook_map.get(&hook.id) else {
+                continue;
+            };
+            let is_overridden = game_cfg.hook_overrides.contains_key(&hook.id);
+
+            let (prov_text, prov_class) = match &rh.pre_session_source {
+                ResolutionSource::Preset(pid) if pid == DEFAULT_PRESET_ID => {
+                    ("Default".to_string(), None)
+                }
+                ResolutionSource::Preset(pid) => {
+                    let pname = preset_names
+                        .get(pid)
+                        .map(String::as_str)
+                        .unwrap_or(pid.as_str());
+                    (format!("Preset: {pname}"), Some("gamerun-pill-accent"))
+                }
+                ResolutionSource::GameOverride => {
+                    ("Override".to_string(), Some("gamerun-pill-success"))
+                }
+                other => (other.display_label(), Some("gamerun-pill-accent")),
+            };
+
+            let mut sub_parts = Vec::new();
+            if let Some(desc) = hook.description.as_deref().filter(|s| !s.trim().is_empty()) {
+                sub_parts.push(desc.to_string());
+            }
+            sub_parts.push(format_hook_counts(hook));
+            if matches!(rh.source, ResolutionSource::SessionForce(_)) {
+                sub_parts.push(rh.source.display_label());
+            }
+            let subtitle = sub_parts.join(" · ");
+
+            let reset_btn = gtk::Button::builder()
+                .icon_name("edit-undo-symbolic")
+                .tooltip_text("Reset hook override to preset value")
+                .valign(gtk::Align::Center)
+                .css_classes(["flat"])
+                .visible(is_overridden)
+                .sensitive(is_overridden)
+                .build();
+            {
+                let c = ctrl.clone();
+                let gkey = game_key.to_string();
+                let hid = hook.id.clone();
+                reset_btn.connect_clicked(move |_| {
+                    {
+                        let mut st = c.state.borrow_mut();
+                        if let Some(gc) = st.config.games.get_mut(&gkey) {
+                            gc.hook_overrides.remove(&hid);
+                        }
+                        prune_if_empty(&mut st.config, &gkey, launcher);
+                    }
+                    c.mark_dirty();
+                    sidebar::rebuild_games_list(&c);
+                    let c2 = c.clone();
+                    glib::idle_add_local_once(move || c2.rebuild_current_view());
+                });
+            }
+
+            let row = adw::SwitchRow::builder()
+                .title(esc(&hook.name))
+                .subtitle(esc(&subtitle))
+                .title_lines(2)
+                .subtitle_lines(2)
+                .active(rh.pre_session_enabled)
+                .build();
+            row.add_suffix(&make_pill(&prov_text, prov_class));
+            row.add_suffix(&reset_btn);
+
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.clone();
+            let hid = hook.id.clone();
+            row.connect_active_notify(move |sw| {
+                let enabled = sw.is_active();
+                {
+                    let mut st = c.state.borrow_mut();
+                    let entry = st.config.games.entry(gkey.clone()).or_default();
+                    if entry.name.is_none() && launcher != LauncherKind::Custom {
+                        entry.name = Some(dname.clone());
+                    }
+                    entry.hook_overrides.insert(hid.clone(), enabled);
+                }
+                c.mark_dirty();
+                sidebar::rebuild_games_list(&c);
+                let c2 = c.clone();
+                glib::idle_add_local_once(move || c2.rebuild_current_view());
+            });
+            hooks_group.add(&row);
+        }
+
+        profile_section.append(&hooks_group);
+    }
+
+    // Custom Additions subsection (env + outer/inner wrappers + game args)
     let custom_group = adw::PreferencesGroup::builder()
         .title("Custom Additions")
         .description("Per-game environment variables, wrappers, and extra game arguments.")
@@ -583,7 +771,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         let dname = display_name.clone();
         custom_group.add(&build_env_map_expander(
             "Custom Environment Variables",
-            "Merged after base, option, and preset env",
+            "Merged after option and preset env",
             &game_cfg.custom_env,
             Rc::new(move |new_map| {
                 {
@@ -683,7 +871,9 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         ));
     }
 
-    page.add(&custom_group);
+    profile_section.append(&custom_group);
+    page.add(&profile_section);
+
     root.append(&page.upcast());
     root.upcast()
 }
@@ -691,7 +881,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
 fn prune_if_empty(config: &mut gamerun_core::Config, game_key: &str, launcher: LauncherKind) {
     if launcher != LauncherKind::Custom
         && let Some(gc) = config.games.get(game_key)
-        && gc.override_count() == 0
+        && gc.is_empty()
     {
         config.games.remove(game_key);
     }

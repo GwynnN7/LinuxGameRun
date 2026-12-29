@@ -57,8 +57,74 @@ pub const APP_CSS: &str = r#"
     color: alpha(@window_fg_color, 0.50);
 }
 
+.gamerun-sidebar-thumb {
+    border-radius: 6px;
+}
+
+.gamerun-sidebar-thumb-fallback {
+    border-radius: 6px;
+    background-color: alpha(@window_fg_color, 0.08);
+    color: alpha(@window_fg_color, 0.45);
+}
+
+.gamerun-game-title {
+    font-weight: 500;
+}
+
+.gamerun-activity-bar {
+    padding: 8px 16px;
+    background-color: alpha(@accent_bg_color, 0.14);
+    border-bottom: 1px solid alpha(@accent_color, 0.28);
+}
+
+.gamerun-activity-bar progressbar trough {
+    min-height: 5px;
+    border-radius: 999px;
+}
+
+.gamerun-activity-bar progressbar progress {
+    min-height: 5px;
+    border-radius: 999px;
+}
+
+.gamerun-opti-action-bar {
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid alpha(@window_fg_color, 0.10);
+    background-color: alpha(@window_fg_color, 0.04);
+}
+
 .gamerun-hero-card {
     padding: 16px;
+}
+
+.gamerun-preset-bar {
+    padding: 10px 16px;
+    background-color: alpha(@window_fg_color, 0.035);
+    border-bottom: 1px solid @borders;
+}
+
+.gamerun-preset-tab {
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-weight: 500;
+    background-color: alpha(@window_fg_color, 0.06);
+    border: 1px solid alpha(@window_fg_color, 0.08);
+}
+
+.gamerun-preset-tab:hover {
+    background-color: alpha(@window_fg_color, 0.11);
+}
+
+.gamerun-preset-tab-active {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+    border-color: @accent_bg_color;
+    font-weight: 700;
+}
+
+.gamerun-preset-tab-active:hover {
+    background-color: @accent_bg_color;
 }
 
 .gamerun-preview-bar {
@@ -594,52 +660,6 @@ fn show_add_env_var_dialog(
     dialog.present(Some(parent));
 }
 
-/// Builds a reusable `adw::PreferencesGroup` for editing a `BTreeMap<String, String>` env map.
-/// Only configured variables are shown in the list; "+ Add Variable" in the header opens a dialog.
-pub fn build_env_map_group(
-    title: &str,
-    description: Option<&str>,
-    initial_map: &BTreeMap<String, String>,
-    on_change: Rc<dyn Fn(BTreeMap<String, String>)>,
-    on_rebuild: Rc<dyn Fn()>,
-) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title(esc(title)).build();
-    if let Some(desc) = description {
-        group.set_description(Some(&esc(desc)));
-    }
-
-    let map_state = Rc::new(RefCell::new(initial_map.clone()));
-
-    let add_btn = make_icon_label_button("list-add-symbolic", "Add Variable");
-    add_btn.add_css_class("flat");
-    add_btn.set_valign(gtk::Align::Center);
-    {
-        let ms = map_state.clone();
-        let cb = on_change.clone();
-        let reb = on_rebuild.clone();
-        add_btn.connect_clicked(move |btn| {
-            show_add_env_var_dialog(btn, &ms, &cb, &reb);
-        });
-    }
-    group.set_header_suffix(Some(&add_btn));
-
-    if initial_map.is_empty() {
-        let empty_row = adw::ActionRow::builder()
-            .title("No environment variables set")
-            .subtitle("Click \"Add Variable\" above to add one.")
-            .build();
-        empty_row.set_sensitive(false);
-        group.add(&empty_row);
-    } else {
-        for (k, v) in initial_map {
-            let row = build_env_var_row(k, v, &map_state, &on_change, &on_rebuild);
-            group.add(&row);
-        }
-    }
-
-    group
-}
-
 /// Builds a reusable `adw::ExpanderRow` for editing a `BTreeMap<String, String>` env map.
 /// Only configured variables appear inside; a `+` button in the header opens the Add Variable dialog.
 pub fn build_env_map_expander(
@@ -694,56 +714,6 @@ pub fn build_env_map_expander(
     }
 
     expander
-}
-
-/// Builds a reusable `adw::PreferencesGroup` for editing a list of shell hook commands (`sh -c`).
-/// Only configured commands appear inside; "+ Add Command" in the header opens a clean Add Command dialog.
-pub fn build_command_list_group(
-    title: &str,
-    description: Option<&str>,
-    placeholder: &str,
-    initial_commands: &[String],
-    on_change: Rc<dyn Fn(Vec<String>)>,
-    on_rebuild: Rc<dyn Fn()>,
-) -> adw::PreferencesGroup {
-    let group = adw::PreferencesGroup::builder().title(esc(title)).build();
-    if let Some(desc) = description {
-        group.set_description(Some(&esc(desc)));
-    }
-
-    let vec_state = Rc::new(RefCell::new(initial_commands.to_vec()));
-
-    let add_btn = make_icon_label_button("list-add-symbolic", "Add Command");
-    add_btn.add_css_class("flat");
-    add_btn.set_valign(gtk::Align::Center);
-    {
-        let t_title = title.to_string();
-        let t_ph = placeholder.to_string();
-        let vs = vec_state.clone();
-        let cb = on_change.clone();
-        let reb = on_rebuild.clone();
-        add_btn.connect_clicked(move |btn| {
-            show_add_command_dialog(btn, &t_title, &t_ph, &vs, &cb, &reb);
-        });
-    }
-    group.set_header_suffix(Some(&add_btn));
-
-    let count = initial_commands.len();
-    if count == 0 {
-        let empty_row = adw::ActionRow::builder()
-            .title("No commands added")
-            .subtitle("Click \"Add Command\" above to add a shell command.")
-            .build();
-        empty_row.set_sensitive(false);
-        group.add(&empty_row);
-    } else {
-        for (idx, cmd) in initial_commands.iter().enumerate() {
-            let row = build_command_entry_row(idx, count, cmd, &vec_state, &on_change, &on_rebuild);
-            group.add(&row);
-        }
-    }
-
-    group
 }
 
 fn build_command_entry_row(

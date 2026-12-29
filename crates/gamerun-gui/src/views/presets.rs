@@ -2,56 +2,111 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gamerun_core::config::{
-    HookOverrideMode, HooksOverride, OptionKind, OverrideValue, PresetConfig, sanitize_slug,
+    DEFAULT_PRESET_ID, OptionKind, OverrideValue, PresetConfig, sanitize_slug,
 };
 use gtk::glib;
 use gtk4 as gtk;
 use libadwaita as adw;
 
-use crate::preview;
-use crate::state::AppController;
+use crate::sidebar;
+use crate::state::{ActiveView, AppController};
 use crate::style::{
-    WidePreferencesPage, build_clean_combo_row, build_command_list_expander,
-    build_env_map_expander, build_token_list_expander, choice_display_labels, esc,
-    make_icon_label_button, make_pill,
+    WidePreferencesPage, build_clean_combo_row, build_env_map_expander, build_token_list_expander,
+    choice_display_labels, esc, make_icon_label_button, make_pill,
 };
+use crate::views::hooks::format_hook_counts;
 
 pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
-    let page = WidePreferencesPage::new();
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
-    let (presets_list, selected_id, selected_preset, grouped) = {
+    let (presets_list, selected_id, selected_preset, grouped, ordered_hooks) = {
         let mut st = ctrl.state.borrow_mut();
+        st.config.ensure_default_preset();
         if st
             .selected_preset_id
             .as_deref()
             .is_none_or(|id| !st.config.presets.contains_key(id))
         {
-            st.selected_preset_id = st.config.presets.keys().next().cloned();
+            st.selected_preset_id = Some(DEFAULT_PRESET_ID.to_string());
         }
-        let list: Vec<(String, String, usize, Option<HooksOverride>)> = st
-            .config
-            .presets
-            .iter()
-            .map(|(id, p)| {
-                (
-                    id.clone(),
-                    p.name.clone(),
-                    p.overrides.len(),
-                    p.hooks.clone(),
-                )
+        let ordered_ids = st.config.ordered_preset_ids();
+        let list: Vec<(String, String)> = ordered_ids
+            .into_iter()
+            .filter_map(|id| {
+                st.config
+                    .presets
+                    .get(&id)
+                    .map(|p| (id, p.name.clone()))
             })
             .collect();
-        let sel_id = st.selected_preset_id.clone();
-        let sel_p = sel_id
-            .as_deref()
-            .and_then(|id| st.config.presets.get(id).cloned());
-        (list, sel_id, sel_p, st.grouped_options())
+        let sel_id = st
+            .selected_preset_id
+            .clone()
+            .unwrap_or_else(|| DEFAULT_PRESET_ID.to_string());
+        let sel_p = st.config.presets.get(&sel_id).cloned();
+        (
+            list,
+            sel_id,
+            sel_p,
+            st.grouped_options(),
+            st.ordered_hooks(),
+        )
     };
 
-    // 1. Presets List Group
-    let list_group = adw::PreferencesGroup::builder()
-        .title("Presets")
-        .description("Reusable launch profiles assigned to games or invoked with `gamerun --preset <id> --`.")
+    // 1. Pinned Top Profile Switcher Bar (stays visible while scrolling!)
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    bar.add_css_class("gamerun-preset-bar");
+
+    let tabs_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    tabs_box.set_valign(gtk::Align::Center);
+
+    for (pid, pname) in &presets_list {
+        let is_selected = pid == &selected_id;
+        let is_default = pid == DEFAULT_PRESET_ID;
+
+        let tab_content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        if is_default {
+            let star = gtk::Image::builder()
+                .icon_name("starred-symbolic")
+                .pixel_size(14)
+                .build();
+            tab_content.append(&star);
+        }
+        let lbl = gtk::Label::new(Some(pname));
+        tab_content.append(&lbl);
+
+        let btn = gtk::Button::builder()
+            .child(&tab_content)
+            .css_classes(if is_selected {
+                vec!["flat", "gamerun-preset-tab", "gamerun-preset-tab-active"]
+            } else {
+                vec!["flat", "gamerun-preset-tab"]
+            })
+            .tooltip_text(if is_default {
+                "Default preset (used when no other preset is assigned)".to_string()
+            } else {
+                format!("Switch to preset '{pname}' ({pid})")
+            })
+            .build();
+
+        if !is_selected {
+            let c = ctrl.clone();
+            let id = pid.clone();
+            btn.connect_clicked(move |_| {
+                c.state.borrow_mut().selected_preset_id = Some(id.clone());
+                let c2 = c.clone();
+                glib::idle_add_local_once(move || c2.rebuild_current_view());
+            });
+        }
+        tabs_box.append(&btn);
+    }
+
+    let tabs_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Automatic)
+        .vscrollbar_policy(gtk::PolicyType::Never)
+        .hexpand(true)
+        .propagate_natural_height(true)
+        .child(&tabs_box)
         .build();
 
     let new_btn = make_icon_label_button("list-add-symbolic", "New Preset");
@@ -61,101 +116,173 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         let c = ctrl.clone();
         new_btn.connect_clicked(move |_| show_new_preset_dialog(&c));
     }
-    list_group.set_header_suffix(Some(&new_btn));
 
-    if presets_list.is_empty() {
-        let empty = adw::ActionRow::builder()
-            .title("No presets created yet")
-            .subtitle("Click \"New Preset\" to create your first reusable launch profile.")
-            .build();
-        empty.set_sensitive(false);
-        list_group.add(&empty);
-        page.add(&list_group);
-        return page.upcast();
+    bar.append(&tabs_scroll);
+    bar.append(&new_btn);
+    root.append(&bar);
+
+    let Some(preset) = selected_preset else {
+        return root.upcast();
+    };
+    let pid = selected_id;
+    let is_default = pid == DEFAULT_PRESET_ID;
+
+    let page = WidePreferencesPage::new();
+
+    // 2. Active Profile Hero Card
+    let hero_group = adw::PreferencesGroup::new();
+    let hero_card = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    hero_card.add_css_class("card");
+    hero_card.add_css_class("gamerun-hero-card");
+
+    let title_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let title_lbl = gtk::Label::builder()
+        .label(&preset.name)
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["title-2"])
+        .build();
+    title_row.append(&title_lbl);
+
+    if is_default {
+        title_row.append(&make_pill("Default Profile", Some("gamerun-pill-success")));
+    } else {
+        title_row.append(&make_pill("Preset", Some("gamerun-pill-accent")));
+        title_row.append(&make_pill(&pid, None));
     }
 
-    for (pid, pname, ov_count, hooks_ov) in &presets_list {
-        let is_selected = selected_id.as_deref() == Some(pid.as_str());
-        let row = adw::ActionRow::builder()
-            .title(esc(pname))
-            .subtitle(esc(pid))
-            .activatable(true)
-            .build();
+    let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    spacer.set_hexpand(true);
+    title_row.append(&spacer);
 
-        if is_selected {
-            row.add_suffix(&make_pill("Editing", Some("gamerun-pill-accent")));
-        }
-        if let Some(h) = hooks_ov {
-            if h.enabled == Some(false) {
-                row.add_suffix(&make_pill("No Hooks", Some("gamerun-pill-warning")));
-            } else {
-                row.add_suffix(&make_pill("Hooks", None));
-            }
-        }
-        if *ov_count > 0 {
-            row.add_suffix(&make_pill(&format!("{ov_count} ov"), None));
-        }
+    let active_opts_count = grouped
+        .iter()
+        .flat_map(|(_, opts)| opts.iter())
+        .filter(|(_, opt)| {
+            preset
+                .overrides
+                .get(&opt.id)
+                .is_some_and(|v| v != &opt.unset_value())
+        })
+        .count();
+    let enabled_hooks_count = ordered_hooks
+        .iter()
+        .filter(|(_, h)| preset.is_hook_enabled(&h.id))
+        .count();
 
-        let copy_btn = gtk::Button::builder()
-            .icon_name("edit-copy-symbolic")
-            .tooltip_text(format!("Copy `gamerun --preset {pid} --`"))
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
-        {
-            let c = ctrl.clone();
-            let cmd = format!("gamerun --preset {pid} --");
-            copy_btn.connect_clicked(move |_| c.copy_to_clipboard(&cmd, "Copied preset command"));
-        }
+    let stats_pill = make_pill(
+        &format!(
+            "{active_opts_count} option{} · {enabled_hooks_count} hook{}",
+            if active_opts_count == 1 { "" } else { "s" },
+            if enabled_hooks_count == 1 { "" } else { "s" }
+        ),
+        None,
+    );
+    title_row.append(&stats_pill);
+    hero_card.append(&title_row);
 
-        let dup_btn = gtk::Button::builder()
-            .icon_name("tab-new-symbolic")
-            .tooltip_text("Duplicate preset")
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
+    if let Some(desc) = preset
+        .description
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let desc_lbl = gtk::Label::builder()
+            .label(desc)
+            .xalign(0.0)
+            .wrap(true)
+            .css_classes(["dim-label"])
             .build();
-        {
-            let c = ctrl.clone();
-            let id = pid.clone();
-            dup_btn.connect_clicked(move |_| {
-                let new_id = {
-                    let mut st = c.state.borrow_mut();
-                    let Some(orig) = st.config.presets.get(&id).cloned() else {
-                        return;
-                    };
-                    let mut n = 2;
-                    let mut cand = format!("{id}-copy");
-                    while st.config.presets.contains_key(&cand) {
-                        cand = format!("{id}-copy-{n}");
-                        n += 1;
-                    }
-                    let mut dup = orig;
-                    dup.name = format!("{} (Copy)", dup.name);
-                    st.config.presets.insert(cand.clone(), dup);
-                    st.selected_preset_id = Some(cand.clone());
-                    cand
+        hero_card.append(&desc_lbl);
+    }
+
+    let cli_hint_text = if is_default {
+        "Applied automatically to all games unless assigned another preset · CLI: gamerun %command%"
+            .to_string()
+    } else {
+        format!("CLI: gamerun --preset {pid} -- %command%")
+    };
+    let cli_lbl = gtk::Label::builder()
+        .label(&cli_hint_text)
+        .xalign(0.0)
+        .wrap(true)
+        .css_classes(["caption", "dim-label"])
+        .build();
+    hero_card.append(&cli_lbl);
+
+    // Card action buttons
+    let actions = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    actions.set_margin_top(4);
+
+    let copy_cmd = if is_default {
+        "gamerun %command%".to_string()
+    } else {
+        format!("gamerun --preset {pid} -- %command%")
+    };
+    let copy_btn = make_icon_label_button("edit-copy-symbolic", "Copy Command");
+    copy_btn.set_tooltip_text(Some(&copy_cmd));
+    {
+        let c = ctrl.clone();
+        let cmd = copy_cmd.clone();
+        copy_btn.connect_clicked(move |_| c.copy_to_clipboard(&cmd, "Copied preset command"));
+    }
+    actions.append(&copy_btn);
+
+    let edit_info_btn = make_icon_label_button("document-edit-symbolic", "Edit Details");
+    {
+        let c = ctrl.clone();
+        let id = pid.clone();
+        edit_info_btn.connect_clicked(move |_| show_edit_preset_details_dialog(&c, &id));
+    }
+    actions.append(&edit_info_btn);
+
+    let dup_btn = make_icon_label_button("tab-new-symbolic", "Duplicate");
+    {
+        let c = ctrl.clone();
+        let id = pid.clone();
+        dup_btn.connect_clicked(move |_| {
+            let new_id = {
+                let mut st = c.state.borrow_mut();
+                let Some(orig) = st.config.presets.get(&id).cloned() else {
+                    return;
                 };
-                c.mark_dirty();
-                let c2 = c.clone();
-                glib::idle_add_local_once(move || c2.rebuild_current_view());
-                c.toast(&format!("Duplicated preset as '{new_id}'"));
-            });
-        }
+                let mut n = 2;
+                let mut cand = format!("{id}-copy");
+                while st.config.presets.contains_key(&cand) {
+                    cand = format!("{id}-copy-{n}");
+                    n += 1;
+                }
+                let mut dup = orig;
+                dup.name = format!("{} (Copy)", dup.name);
+                st.config.presets.insert(cand.clone(), dup);
+                st.selected_preset_id = Some(cand.clone());
+                cand
+            };
+            c.mark_dirty();
+            sidebar::rebuild_games_list(&c);
+            let c2 = c.clone();
+            glib::idle_add_local_once(move || c2.rebuild_current_view());
+            c.toast(&format!("Duplicated preset as '{new_id}'"));
+        });
+    }
+    actions.append(&dup_btn);
 
-        let del_btn = gtk::Button::builder()
-            .icon_name("user-trash-symbolic")
-            .tooltip_text("Delete preset")
-            .valign(gtk::Align::Center)
-            .css_classes(["flat"])
-            .build();
+    if !is_default {
+        let del_spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        del_spacer.set_hexpand(true);
+        actions.append(&del_spacer);
+
+        let del_btn = make_icon_label_button("user-trash-symbolic", "Delete");
+        del_btn.add_css_class("destructive-action");
         {
             let c = ctrl.clone();
             let id = pid.clone();
-            let name = pname.clone();
+            let name = preset.name.clone();
             del_btn.connect_clicked(move |_| {
                 let alert = adw::AlertDialog::builder()
                     .heading("Delete Preset?")
-                    .body(format!("Delete preset \"{name}\" ({id})? Any games referencing it will revert to Global Defaults."))
+                    .body(format!(
+                        "Delete preset \"{name}\" ({id})? Any games assigned to it will revert to the Default preset."
+                    ))
                     .default_response("cancel")
                     .close_response("cancel")
                     .build();
@@ -170,9 +297,10 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         {
                             let mut st = c_in.state.borrow_mut();
                             st.config.delete_preset_and_cleanup(&id_in);
-                            st.selected_preset_id = st.config.presets.keys().next().cloned();
+                            st.selected_preset_id = Some(DEFAULT_PRESET_ID.to_string());
                         }
                         c_in.mark_dirty();
+                        sidebar::rebuild_games_list(&c_in);
                         c_in.rebuild_current_view();
                         c_in.toast(&format!("Deleted preset '{id_in}'"));
                     }
@@ -180,347 +308,210 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                 alert.present(Some(&c.window));
             });
         }
+        actions.append(&del_btn);
+    }
 
-        row.add_suffix(&copy_btn);
-        row.add_suffix(&dup_btn);
-        row.add_suffix(&del_btn);
+    hero_card.append(&actions);
+    hero_group.add(&hero_card);
+    page.add(&hero_group);
 
+    // 3. Dynamic Options grouped by `group`
+    if grouped.is_empty() {
+        let empty_group = adw::PreferencesGroup::builder()
+            .title("Options")
+            .description(
+                "Define toggles, choices, wrappers, and environment flags in Manage Options, then toggle them here.",
+            )
+            .build();
+        let row = adw::ActionRow::builder()
+            .title("No options defined yet")
+            .subtitle("Open Manage Options to create your first option.")
+            .activatable(true)
+            .build();
+        let go_btn = gtk::Button::builder()
+            .label("Manage Options")
+            .valign(gtk::Align::Center)
+            .css_classes(["suggested-action"])
+            .build();
         {
             let c = ctrl.clone();
-            let id = pid.clone();
-            row.connect_activated(move |_| {
-                c.state.borrow_mut().selected_preset_id = Some(id.clone());
-                preview::refresh_preview(&c);
-                let c2 = c.clone();
-                glib::idle_add_local_once(move || c2.rebuild_current_view());
-            });
+            go_btn.connect_clicked(move |_| c.navigate_to(ActiveView::ManageOptions));
         }
-
-        list_group.add(&row);
-    }
-    page.add(&list_group);
-
-    // 2. Selected Preset Editor
-    let (Some(pid), Some(preset)) = (selected_id, selected_preset) else {
-        return page.upcast();
-    };
-
-    let meta_group = adw::PreferencesGroup::builder()
-        .title(esc(&format!("Editing Preset: {}", preset.name)))
-        .description(esc(&format!("CLI: gamerun --preset {pid} --")))
-        .build();
-
-    let name_row = adw::EntryRow::builder()
-        .title("Preset Name")
-        .text(&preset.name)
-        .build();
-    {
-        let c = ctrl.clone();
-        let id = pid.clone();
-        name_row.connect_changed(move |e| {
-            if let Some(p) = c.state.borrow_mut().config.presets.get_mut(&id) {
-                p.name = e.text().to_string();
-            }
-            c.mark_dirty();
-        });
-    }
-    meta_group.add(&name_row);
-
-    let desc_row = adw::EntryRow::builder()
-        .title("Description")
-        .text(preset.description.as_deref().unwrap_or(""))
-        .build();
-    {
-        let c = ctrl.clone();
-        let id = pid.clone();
-        desc_row.connect_changed(move |e| {
-            let t = e.text().to_string();
-            if let Some(p) = c.state.borrow_mut().config.presets.get_mut(&id) {
-                p.description = if t.trim().is_empty() { None } else { Some(t) };
-            }
-            c.mark_dirty();
-        });
-    }
-    meta_group.add(&desc_row);
-    page.add(&meta_group);
-
-    // 3. Preset Option Overrides grouped by `group`
-    for (group_name, opts) in grouped {
-        let group = adw::PreferencesGroup::builder()
-            .title(esc(&format!("Overrides · {group_name}")))
-            .build();
-
-        for (_, opt) in opts {
-            let is_overridden = preset.overrides.contains_key(&opt.id);
-            let effective = preset
-                .overrides
-                .get(&opt.id)
-                .cloned()
-                .unwrap_or_else(|| opt.global_default.clone());
-
-            let prov_pill = if is_overridden {
-                make_pill("Preset", Some("gamerun-pill-accent"))
-            } else {
-                make_pill("Global", None)
-            };
-
-            let reset_btn = gtk::Button::builder()
-                .icon_name("edit-undo-symbolic")
-                .tooltip_text("Reset to Global Default")
-                .valign(gtk::Align::Center)
-                .css_classes(["flat"])
-                .visible(is_overridden)
-                .sensitive(is_overridden)
+        row.add_suffix(&go_btn);
+        {
+            let c = ctrl.clone();
+            row.connect_activated(move |_| c.navigate_to(ActiveView::ManageOptions));
+        }
+        empty_group.add(&row);
+        page.add(&empty_group);
+    } else {
+        for (group_name, opts) in grouped {
+            let group = adw::PreferencesGroup::builder()
+                .title(esc(&group_name))
                 .build();
-            {
-                let c = ctrl.clone();
-                let id = pid.clone();
-                let oid = opt.id.clone();
-                reset_btn.connect_clicked(move |_| {
-                    if let Some(p) = c.state.borrow_mut().config.presets.get_mut(&id) {
-                        p.overrides.remove(&oid);
-                    }
-                    c.mark_dirty();
-                    let c2 = c.clone();
-                    glib::idle_add_local_once(move || c2.rebuild_current_view());
-                });
-            }
 
-            match opt.kind {
-                OptionKind::Toggle => {
-                    let row = adw::SwitchRow::builder()
-                        .title(esc(&opt.name))
-                        .title_lines(2)
-                        .subtitle_lines(2)
-                        .active(effective.as_bool().unwrap_or(false))
-                        .build();
-                    if let Some(desc) = opt.description.as_deref().filter(|s| !s.trim().is_empty())
-                    {
-                        row.set_subtitle(&esc(desc));
-                    }
-                    row.add_suffix(&prov_pill);
-                    row.add_suffix(&reset_btn);
+            for (_, opt) in opts {
+                let effective = preset
+                    .overrides
+                    .get(&opt.id)
+                    .cloned()
+                    .unwrap_or_else(|| opt.unset_value());
+                let unset_val = opt.unset_value();
 
-                    let c = ctrl.clone();
-                    let id = pid.clone();
-                    let oid = opt.id.clone();
-                    row.connect_active_notify(move |sw| {
-                        let val = OverrideValue::Bool(sw.is_active());
-                        if let Some(p) = c.state.borrow_mut().config.presets.get_mut(&id) {
-                            p.overrides.insert(oid.clone(), val);
+                let subtitle = opt
+                    .description
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("")
+                    .to_string();
+
+                match opt.kind {
+                    OptionKind::Toggle => {
+                        let row = adw::SwitchRow::builder()
+                            .title(esc(&opt.name))
+                            .title_lines(2)
+                            .subtitle_lines(2)
+                            .active(effective.as_bool().unwrap_or(false))
+                            .build();
+                        if !subtitle.is_empty() {
+                            row.set_subtitle(&esc(&subtitle));
                         }
-                        c.mark_dirty();
-                        let c2 = c.clone();
-                        glib::idle_add_local_once(move || c2.rebuild_current_view());
-                    });
-                    group.add(&row);
-                }
-                OptionKind::Choice => {
-                    let cids: Vec<String> = opt.choices.iter().map(|c| c.id.clone()).collect();
-                    let clabels = choice_display_labels(&opt.choices);
-                    let cur = effective.as_choice().unwrap_or("");
-                    let sel = cids.iter().position(|id| id == cur).unwrap_or(0);
-                    let row = build_clean_combo_row(
-                        &opt.name,
-                        opt.description.as_deref().filter(|s| !s.trim().is_empty()),
-                        &clabels,
-                        sel as u32,
-                    );
-                    row.add_suffix(&prov_pill);
-                    row.add_suffix(&reset_btn);
 
-                    let c = ctrl.clone();
-                    let id = pid.clone();
-                    let oid = opt.id.clone();
-                    row.connect_selected_notify(move |combo| {
-                        let idx = combo.selected() as usize;
-                        if let Some(cid) = cids.get(idx) {
-                            if let Some(p) = c.state.borrow_mut().config.presets.get_mut(&id) {
-                                p.overrides
-                                    .insert(oid.clone(), OverrideValue::Choice(cid.clone()));
+                        let c = ctrl.clone();
+                        let id = pid.clone();
+                        let oid = opt.id.clone();
+                        let unset = unset_val.clone();
+                        row.connect_active_notify(move |sw| {
+                            let val = OverrideValue::Bool(sw.is_active());
+                            {
+                                let mut st = c.state.borrow_mut();
+                                if let Some(p) = st.config.presets.get_mut(&id) {
+                                    if val == unset {
+                                        p.overrides.remove(&oid);
+                                    } else {
+                                        p.overrides.insert(oid.clone(), val);
+                                    }
+                                }
                             }
                             c.mark_dirty();
-                            let c2 = c.clone();
-                            glib::idle_add_local_once(move || c2.rebuild_current_view());
-                        }
-                    });
-                    group.add(&row);
+                        });
+                        group.add(&row);
+                    }
+                    OptionKind::Choice => {
+                        let cids: Vec<String> = opt.choices.iter().map(|c| c.id.clone()).collect();
+                        let clabels = choice_display_labels(&opt.choices);
+                        let cur = effective.as_choice().unwrap_or("");
+                        let sel = cids.iter().position(|id| id == cur).unwrap_or(0);
+                        let row = build_clean_combo_row(
+                            &opt.name,
+                            Some(&subtitle),
+                            &clabels,
+                            sel as u32,
+                        );
+
+                        let c = ctrl.clone();
+                        let id = pid.clone();
+                        let oid = opt.id.clone();
+                        let unset = unset_val.clone();
+                        row.connect_selected_notify(move |combo| {
+                            let idx = combo.selected() as usize;
+                            if let Some(cid) = cids.get(idx) {
+                                let val = OverrideValue::Choice(cid.clone());
+                                {
+                                    let mut st = c.state.borrow_mut();
+                                    if let Some(p) = st.config.presets.get_mut(&id) {
+                                        if val == unset {
+                                            p.overrides.remove(&oid);
+                                        } else {
+                                            p.overrides.insert(oid.clone(), val);
+                                        }
+                                    }
+                                }
+                                c.mark_dirty();
+                            }
+                        });
+                        group.add(&row);
+                    }
                 }
             }
-        }
 
-        page.add(&group);
+            page.add(&group);
+        }
     }
 
-    // 4. Lifecycle Hooks for Preset
-    let (hooks_policy_idx, hooks_badge_text, hooks_badge_cls, hooks_custom_cmds) =
-        match &preset.hooks {
-            None => (0u32, "Inherit", None, false),
-            Some(h) if h.enabled == Some(false) => {
-                (1u32, "Disabled", Some("gamerun-pill-warning"), false)
-            }
-            Some(h) if h.mode == HookOverrideMode::Replace => {
-                (3u32, "Replace", Some("gamerun-pill-accent"), true)
-            }
-            Some(_) => (2u32, "Append", Some("gamerun-pill-accent"), true),
-        };
-
+    // 4. Lifecycle Hooks (per-preset toggles from Manage Hooks)
     let hooks_group = adw::PreferencesGroup::builder()
         .title("Lifecycle Hooks")
-        .description(
-            "Disable, append to, or replace Global/Session lifecycle hooks when this preset is active.",
-        )
+        .description("Toggle hooks defined in Manage Hooks on or off for this preset.")
         .build();
-    hooks_group.set_header_suffix(Some(&make_pill(hooks_badge_text, hooks_badge_cls)));
 
-    let policy_labels = vec![
-        "Inherit (Global / Session)".to_string(),
-        "Disable Hooks".to_string(),
-        "Append to Hooks".to_string(),
-        "Replace Hooks".to_string(),
-    ];
-    let policy_row = build_clean_combo_row(
-        "Hooks Policy",
-        Some("Controls whether On Game Start / On Game End commands run for this preset"),
-        &policy_labels,
-        hooks_policy_idx,
-    );
-    {
-        let c = ctrl.clone();
-        let id = pid.clone();
-        policy_row.connect_selected_notify(move |combo| {
-            let sel = combo.selected();
-            if sel == hooks_policy_idx {
-                return;
-            }
-            {
-                let mut st = c.state.borrow_mut();
-                if let Some(p) = st.config.presets.get_mut(&id) {
-                    let prev = p.hooks.clone().unwrap_or_default();
-                    p.hooks = match sel {
-                        0 => None,
-                        1 => Some(HooksOverride {
-                            enabled: Some(false),
-                            mode: HookOverrideMode::Append,
-                            end_delay_ms: None,
-                            on_start: Vec::new(),
-                            on_end: Vec::new(),
-                        }),
-                        2 => Some(HooksOverride {
-                            enabled: None,
-                            mode: HookOverrideMode::Append,
-                            end_delay_ms: prev.end_delay_ms,
-                            on_start: prev.on_start,
-                            on_end: prev.on_end,
-                        }),
-                        3 => Some(HooksOverride {
-                            enabled: Some(true),
-                            mode: HookOverrideMode::Replace,
-                            end_delay_ms: prev.end_delay_ms,
-                            on_start: prev.on_start,
-                            on_end: prev.on_end,
-                        }),
-                        _ => None,
-                    };
-                }
-            }
-            c.mark_dirty();
-            let c2 = c.clone();
-            glib::idle_add_local_once(move || c2.rebuild_current_view());
-        });
-    }
-    hooks_group.add(&policy_row);
-
-    if hooks_custom_cmds {
-        let cur_h = preset.hooks.clone().unwrap_or_default();
-
-        let delay_text = cur_h
-            .end_delay_ms
-            .map(|d| d.to_string())
-            .unwrap_or_default();
-        let delay_row = adw::EntryRow::builder()
-            .title("End Delay Override (ms, blank = inherit)")
-            .text(&delay_text)
+    if ordered_hooks.is_empty() {
+        let row = adw::ActionRow::builder()
+            .title("No hooks defined yet")
+            .subtitle("Open Manage Hooks to create reusable start and stop hooks.")
+            .activatable(true)
+            .build();
+        let go_btn = gtk::Button::builder()
+            .label("Manage Hooks")
+            .valign(gtk::Align::Center)
             .build();
         {
             let c = ctrl.clone();
+            go_btn.connect_clicked(move |_| c.navigate_to(ActiveView::LifecycleHooks));
+        }
+        row.add_suffix(&go_btn);
+        {
+            let c = ctrl.clone();
+            row.connect_activated(move |_| c.navigate_to(ActiveView::LifecycleHooks));
+        }
+        hooks_group.add(&row);
+    } else {
+        for (_, hook) in &ordered_hooks {
+            let mut sub_parts = Vec::new();
+            if let Some(desc) = hook.description.as_deref().filter(|s| !s.trim().is_empty()) {
+                sub_parts.push(desc.to_string());
+            }
+            sub_parts.push(format_hook_counts(hook));
+            let subtitle = sub_parts.join(" · ");
+
+            let row = adw::SwitchRow::builder()
+                .title(esc(&hook.name))
+                .subtitle(esc(&subtitle))
+                .title_lines(2)
+                .subtitle_lines(2)
+                .active(preset.is_hook_enabled(&hook.id))
+                .build();
+
+            let c = ctrl.clone();
             let id = pid.clone();
-            delay_row.connect_changed(move |entry| {
-                let t = entry.text().trim().to_string();
-                let parsed = if t.is_empty() {
-                    None
-                } else {
-                    t.parse::<u64>().ok()
-                };
-                if let Some(p) = c.state.borrow_mut().config.presets.get_mut(&id)
-                    && let Some(h) = p.hooks.as_mut()
+            let hid = hook.id.clone();
+            row.connect_active_notify(move |sw| {
+                let enabled = sw.is_active();
                 {
-                    if h.end_delay_ms == parsed {
-                        return;
+                    let mut st = c.state.borrow_mut();
+                    if let Some(p) = st.config.presets.get_mut(&id) {
+                        if p.is_hook_enabled(&hid) == enabled {
+                            return;
+                        }
+                        p.set_hook_enabled(&hid, enabled);
                     }
-                    h.end_delay_ms = parsed;
                 }
                 c.mark_dirty();
             });
+            hooks_group.add(&row);
         }
-        hooks_group.add(&delay_row);
-
-        hooks_group.add(&build_command_list_expander(
-            "On Game Start",
-            "Preset start commands",
-            "echo 'Preset started'",
-            &cur_h.on_start,
-            {
-                let c = ctrl.clone();
-                let id = pid.clone();
-                Rc::new(move |cmds| {
-                    if let Some(p) = c.state.borrow_mut().config.presets.get_mut(&id)
-                        && let Some(h) = p.hooks.as_mut()
-                    {
-                        h.on_start = cmds;
-                    }
-                    c.mark_dirty();
-                })
-            },
-            {
-                let c = ctrl.clone();
-                Rc::new(move || c.rebuild_current_view())
-            },
-        ));
-
-        hooks_group.add(&build_command_list_expander(
-            "On Game End",
-            "Preset end commands",
-            "echo 'Preset stopped'",
-            &cur_h.on_end,
-            {
-                let c = ctrl.clone();
-                let id = pid.clone();
-                Rc::new(move |cmds| {
-                    if let Some(p) = c.state.borrow_mut().config.presets.get_mut(&id)
-                        && let Some(h) = p.hooks.as_mut()
-                    {
-                        h.on_end = cmds;
-                    }
-                    c.mark_dirty();
-                })
-            },
-            {
-                let c = ctrl.clone();
-                Rc::new(move || c.rebuild_current_view())
-            },
-        ));
     }
-
     page.add(&hooks_group);
 
     // 5. Custom Additions for Preset
     let custom_group = adw::PreferencesGroup::builder()
-        .title("Preset Custom Additions")
+        .title("Custom Additions")
+        .description("Environment variables, wrappers, and game arguments applied by this preset.")
         .build();
 
     custom_group.add(&build_env_map_expander(
-        "Custom Environment Variables",
+        "Environment Variables",
         "Exported whenever this preset is active",
         &preset.custom_env,
         {
@@ -603,7 +594,92 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     ));
 
     page.add(&custom_group);
-    page.upcast()
+
+    root.append(&page.upcast());
+    root.upcast()
+}
+
+fn show_edit_preset_details_dialog(ctrl: &Rc<AppController>, preset_id: &str) {
+    let Some(preset) = ctrl.state.borrow().config.presets.get(preset_id).cloned() else {
+        return;
+    };
+    let is_default = preset_id == DEFAULT_PRESET_ID;
+
+    let dialog = adw::Dialog::builder()
+        .title(format!("Edit Preset — {}", preset.name))
+        .content_width(420)
+        .build();
+
+    let toolbar = adw::ToolbarView::new();
+    let header = adw::HeaderBar::builder()
+        .show_start_title_buttons(false)
+        .show_end_title_buttons(false)
+        .build();
+    let cancel_btn = gtk::Button::with_label("Cancel");
+    let save_btn = gtk::Button::builder()
+        .label("Save")
+        .css_classes(["suggested-action"])
+        .build();
+    header.pack_start(&cancel_btn);
+    header.pack_end(&save_btn);
+    toolbar.add_top_bar(&header);
+
+    let page = adw::PreferencesPage::new();
+    let group = adw::PreferencesGroup::builder()
+        .description(if is_default {
+            "The Default preset ID is reserved, and its display name remains Default."
+        } else {
+            "Update the display name or optional description for this preset."
+        })
+        .build();
+
+    let name_row = adw::EntryRow::builder()
+        .title("Preset Name")
+        .text(&preset.name)
+        .sensitive(!is_default)
+        .build();
+    let desc_row = adw::EntryRow::builder()
+        .title("Description")
+        .text(preset.description.as_deref().unwrap_or(""))
+        .build();
+
+    group.add(&name_row);
+    group.add(&desc_row);
+    page.add(&group);
+    toolbar.set_content(Some(&page));
+    dialog.set_child(Some(&toolbar));
+
+    let d_c = dialog.clone();
+    cancel_btn.connect_clicked(move |_| {
+        d_c.close();
+    });
+
+    let c = ctrl.clone();
+    let id = preset_id.to_string();
+    let d_s = dialog.clone();
+    let nr_c = name_row.clone();
+    let dr_c = desc_row.clone();
+    save_btn.connect_clicked(move |_| {
+        {
+            let mut st = c.state.borrow_mut();
+            if let Some(p) = st.config.presets.get_mut(&id) {
+                if !is_default {
+                    let n = nr_c.text().trim().to_string();
+                    if !n.is_empty() {
+                        p.name = n;
+                    }
+                }
+                let d = dr_c.text().trim().to_string();
+                p.description = if d.is_empty() { None } else { Some(d) };
+            }
+        }
+        d_s.close();
+        c.mark_dirty();
+        sidebar::rebuild_games_list(&c);
+        c.rebuild_current_view();
+    });
+
+    dialog.present(Some(&ctrl.window));
 }
 
 fn show_new_preset_dialog(ctrl: &Rc<AppController>) {

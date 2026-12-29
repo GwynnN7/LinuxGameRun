@@ -294,7 +294,7 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
     let sb = sidebar::create_sidebar();
 
     // Main content header bar
-    let content_title = adw::WindowTitle::new("Global Defaults", "");
+    let content_title = adw::WindowTitle::new("Presets", "");
     let content_header = adw::HeaderBar::builder()
         .title_widget(&content_title)
         .build();
@@ -313,6 +313,7 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
     let menu = gio::Menu::new();
     let prefs_section = gio::Menu::new();
     prefs_section.append(Some("Auto-save"), Some("win.auto-save"));
+    prefs_section.append(Some("Launcher Paths…"), Some("win.launcher-paths"));
     prefs_section.append(
         Some("Apply to All Unconfigured Steam Games"),
         Some("win.steam-bulk-apply"),
@@ -343,6 +344,37 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
     let content_toolbar = adw::ToolbarView::new();
     content_toolbar.add_top_bar(&content_header);
 
+    // Prominent background activity / progress bar directly beneath the header bar
+    let activity_box = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    activity_box.add_css_class("gamerun-activity-bar");
+
+    let activity_row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let activity_spinner = gtk::Spinner::new();
+    let activity_label = gtk::Label::builder()
+        .label("Working...")
+        .xalign(0.0)
+        .hexpand(true)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .css_classes(["caption-heading"])
+        .build();
+    activity_row.append(&activity_spinner);
+    activity_row.append(&activity_label);
+
+    let activity_progress = gtk::ProgressBar::builder()
+        .hexpand(true)
+        .pulse_step(0.18)
+        .build();
+    activity_box.append(&activity_row);
+    activity_box.append(&activity_progress);
+
+    let activity_revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideDown)
+        .transition_duration(180)
+        .reveal_child(false)
+        .child(&activity_box)
+        .build();
+    content_toolbar.add_top_bar(&activity_revealer);
+
     let content_bin = adw::Bin::new();
     content_bin.set_vexpand(true);
     content_bin.set_hexpand(true);
@@ -352,7 +384,7 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
     content_toolbar.add_bottom_bar(&pv.container);
 
     let content_page = adw::NavigationPage::builder()
-        .title("Global Defaults")
+        .title("Presets")
         .child(&content_toolbar)
         .build();
 
@@ -394,6 +426,13 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
         preview_current_cmd_label: pv.current_cmd_label.clone(),
         preview_env_label: pv.env_label.clone(),
         preview_cmd_label: pv.cmd_label.clone(),
+        activity_revealer,
+        activity_spinner,
+        activity_label,
+        activity_progress,
+        activity_count: Cell::new(0),
+        activity_pulse_active: Cell::new(false),
+        last_rendered_view: RefCell::new(None),
         suppress_sidebar_select: Cell::new(false),
     });
 
@@ -446,6 +485,14 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
         });
     }
     window.add_action(&auto_save_action);
+
+    let launcher_paths_action = gio::SimpleAction::new("launcher-paths", None);
+    {
+        let c = ctrl.clone();
+        launcher_paths_action
+            .connect_activate(move |_, _| dialogs::show_launcher_paths_dialog(&c));
+    }
+    window.add_action(&launcher_paths_action);
 
     let bulk_steam_action = gio::SimpleAction::new("steam-bulk-apply", None);
     {
