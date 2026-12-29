@@ -31,7 +31,10 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let (session_ids, selected_id, rule, options, hooks) = {
         let mut st = ctrl.state.borrow_mut();
         if st.selected_session_id != STEAMOS_SESSION_ID
-            && !st.config.session_rules.contains_key(&st.selected_session_id)
+            && !st
+                .config
+                .session_rules
+                .contains_key(&st.selected_session_id)
         {
             st.selected_session_id = STEAMOS_SESSION_ID.to_string();
         }
@@ -545,14 +548,18 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     if rule.force_hooks.is_empty() {
         let empty_row = adw::ActionRow::builder()
             .title("No hook overrides")
-            .subtitle("Click \"Add Hook\" above to force a lifecycle hook on or off in this session.")
+            .subtitle(
+                "Click \"Add Hook\" above to force a lifecycle hook on or off in this session.",
+            )
             .build();
         empty_row.set_sensitive(false);
         hooks_group.add(&empty_row);
     } else {
         for (hook_id, forced_enabled) in &rule.force_hooks {
             let hook_def = hooks.iter().find(|h| &h.id == hook_id);
-            let title = hook_def.map(|h| h.name.as_str()).unwrap_or(hook_id.as_str());
+            let title = hook_def
+                .map(|h| h.name.as_str())
+                .unwrap_or(hook_id.as_str());
             let del_btn = gtk::Button::builder()
                 .icon_name("user-trash-symbolic")
                 .tooltip_text("Remove hook rule")
@@ -689,7 +696,9 @@ fn show_add_session_dialog(ctrl: &Rc<AppController>) {
                     el.set_visible(true);
                     return;
                 }
-                st.config.session_rules.insert(slug.clone(), SessionRule::default());
+                st.config
+                    .session_rules
+                    .insert(slug.clone(), SessionRule::default());
                 st.selected_session_id = slug.clone();
                 st.preview_session = Some(slug.clone());
             }
@@ -1079,11 +1088,7 @@ fn show_remap_rule_dialog(
         {
             {
                 let mut st = c.state.borrow_mut();
-                let r = st
-                    .config
-                    .session_rules
-                    .entry(sname.clone())
-                    .or_default();
+                let r = st.config.session_rules.entry(sname.clone()).or_default();
                 if let Some((old_oid, old_from, _)) = &existing_for_save
                     && (old_oid != &opt.id || old_from != &fc.id)
                 {

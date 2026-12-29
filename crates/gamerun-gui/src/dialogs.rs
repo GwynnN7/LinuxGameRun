@@ -48,9 +48,7 @@ pub fn show_add_custom_game_dialog(ctrl: &Rc<AppController>) {
         .build();
 
     let name_row = adw::EntryRow::builder().title("Display Name").build();
-    let slug_row = adw::EntryRow::builder()
-        .title("ID (custom:<id>)")
-        .build();
+    let slug_row = adw::EntryRow::builder().title("ID (custom:<id>)").build();
     let error_lbl = gtk::Label::builder()
         .xalign(0.0)
         .visible(false)

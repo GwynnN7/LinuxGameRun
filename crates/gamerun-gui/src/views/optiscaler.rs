@@ -52,9 +52,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     // ── 1. Releases, Cache & Behavior ────────────────────────────────────────
     let cache_group = adw::PreferencesGroup::builder()
         .title(esc("Releases & Local Cache"))
-        .description(
-            "Downloads are located in ~/.local/share/gamerun/optiscaler/.",
-        )
+        .description("Downloads are located in ~/.local/share/gamerun/optiscaler/.")
         .build();
 
     let status_sub = format!(
@@ -73,8 +71,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let btn_box = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     btn_box.set_valign(gtk::Align::Center);
     let refresh_btn = make_icon_label_button("view-refresh-symbolic", "Refresh Releases");
-    let dl_defaults_btn =
-        make_icon_label_button("folder-download-symbolic", "Download Defaults");
+    let dl_defaults_btn = make_icon_label_button("folder-download-symbolic", "Download Defaults");
     dl_defaults_btn.add_css_class("suggested-action");
     btn_box.append(&refresh_btn);
     btn_box.append(&dl_defaults_btn);
@@ -88,32 +85,31 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
             let dr = optiscaler_data_root();
             btn.set_sensitive(false);
             c.begin_activity("Fetching OptiScaler & FSR4 releases from GitHub...");
-            run_background(
-                move || refresh_catalog(&dr, &sources, true),
-                {
-                    let c = c.clone();
-                    let btn = btn.clone();
-                    move |res: gamerun_core::Result<gamerun_core::optiscaler::download::CatalogRefreshResult>| {
-                        btn.set_sensitive(true);
-                        c.end_activity();
-                        match res {
-                            Ok(r) => {
-                                if r.warnings.is_empty() {
-                                    c.toast("OptiScaler releases updated");
-                                } else {
-                                    c.toast(&format!(
-                                        "Catalog updated with {} warning(s): {}",
-                                        r.warnings.len(),
-                                        r.warnings[0]
-                                    ));
-                                }
-                                c.rebuild_current_view();
+            run_background(move || refresh_catalog(&dr, &sources, true), {
+                let c = c.clone();
+                let btn = btn.clone();
+                move |res: gamerun_core::Result<
+                    gamerun_core::optiscaler::download::CatalogRefreshResult,
+                >| {
+                    btn.set_sensitive(true);
+                    c.end_activity();
+                    match res {
+                        Ok(r) => {
+                            if r.warnings.is_empty() {
+                                c.toast("OptiScaler releases updated");
+                            } else {
+                                c.toast(&format!(
+                                    "Catalog updated with {} warning(s): {}",
+                                    r.warnings.len(),
+                                    r.warnings[0]
+                                ));
                             }
-                            Err(err) => c.toast(&format!("Catalog refresh failed: {err}")),
+                            c.rebuild_current_view();
                         }
+                        Err(err) => c.toast(&format!("Catalog refresh failed: {err}")),
                     }
-                },
-            );
+                }
+            });
         });
     }
 
@@ -146,10 +142,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                                 if warnings.is_empty() {
                                     c.toast("Default OptiScaler components downloaded");
                                 } else {
-                                    c.toast(&format!(
-                                        "Downloaded with warning: {}",
-                                        warnings[0]
-                                    ));
+                                    c.toast(&format!("Downloaded with warning: {}", warnings[0]));
                                 }
                                 c.rebuild_current_view();
                             }
@@ -182,7 +175,8 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     } else {
         "Update All".to_string()
     };
-    let update_all_btn = make_icon_label_button("software-update-available-symbolic", &update_all_label);
+    let update_all_btn =
+        make_icon_label_button("software-update-available-symbolic", &update_all_label);
     update_all_btn.set_valign(gtk::Align::Center);
     update_all_btn.set_sensitive(installed_count > 0);
     if installed_count > 0 {
@@ -244,8 +238,10 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         });
                     let mut effective_game = game_opti;
                     effective_game.enabled = true;
-                    let resolved =
-                        ResolvedOptiScalerConfig::resolve(&cfg_snapshot.optiscaler, &effective_game);
+                    let resolved = ResolvedOptiScalerConfig::resolve(
+                        &cfg_snapshot.optiscaler,
+                        &effective_game,
+                    );
                     let target_dir = resolved
                         .target_dir
                         .clone()
@@ -274,7 +270,10 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         Err(err) => failed.push(format!("{gname}: {err}")),
                     }
                 }
-                let _ = tx.send(BulkUpdateMsg::Progress("Finishing...".to_string(), Some(1.0)));
+                let _ = tx.send(BulkUpdateMsg::Progress(
+                    "Finishing...".to_string(),
+                    Some(1.0),
+                ));
                 let _ = tx.send(BulkUpdateMsg::Done { updated, failed });
             });
 
@@ -290,9 +289,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                             btn2.set_sensitive(true);
                             c2.end_activity();
                             if failed.is_empty() {
-                                c2.toast(&format!(
-                                    "Updated {updated} OptiScaler installation(s)"
-                                ));
+                                c2.toast(&format!("Updated {updated} OptiScaler installation(s)"));
                             } else {
                                 c2.toast(&format!(
                                     "Updated {updated}, {} failed ({})",
@@ -356,9 +353,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
 
     let preserve_row = adw::SwitchRow::builder()
         .title("Preserve overrides made in OptiScaler.ini")
-        .subtitle(
-            "Keep changes made via the in-game overlay when updating or syncing OptiScaler",
-        )
+        .subtitle("Keep changes made via the in-game overlay when updating or syncing OptiScaler")
         .active(global.preserve_ingame_ini)
         .build();
     {
@@ -388,9 +383,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
 
     let int8_fb_row = adw::SwitchRow::builder()
         .title("Force legacy FSR4 INT8 fallback keys")
-        .subtitle(
-            "Enable this only on non-RDNA4 GPUs using legacy INT8 builds",
-        )
+        .subtitle("Enable this only on non-RDNA4 GPUs using legacy INT8 builds")
         .active(global.fsr4_int8_force_fallback)
         .build();
     {
@@ -411,9 +404,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     // ── 2. Global Default Configuration (matching Screenshot 2 & 3) ──────────
     let defaults_group = adw::PreferencesGroup::builder()
         .title("Global Default Configuration")
-        .description(
-            "Inherited by every game with OptiScaler enabled.",
-        )
+        .description("Inherited by every game with OptiScaler enabled.")
         .build();
 
     // OptiScaler Channel (Stable | Beta | Nightly)
@@ -565,208 +556,207 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     }
     defaults_group.add(&fsr_ver_row);
 
-    let global_uses_optiscaler = !global.version.trim().is_empty()
-        && !global.version.trim().eq_ignore_ascii_case("none");
+    let global_uses_optiscaler =
+        !global.version.trim().is_empty() && !global.version.trim().eq_ignore_ascii_case("none");
 
     // OptiScaler-only global defaults (hidden when OptiScaler Version is None / FSR4 swap-only)
     if global_uses_optiscaler {
-    // Injection Proxy DLL
-    let dll_labels: Vec<String> = PROXY_DLL_OPTIONS.iter().map(|s| s.to_string()).collect();
-    let dll_sel = PROXY_DLL_OPTIONS
-        .iter()
-        .position(|d| d.eq_ignore_ascii_case(&global.injection_dll))
-        .unwrap_or(0);
-    let dll_row = build_clean_combo_row(
-        "Injection (Proxy DLL)",
-        Some("How OptiScaler.dll is deployed as"),
-        &dll_labels,
-        dll_sel as u32,
-    );
-    {
-        let c = ctrl.clone();
-        dll_row.connect_selected_notify(move |combo| {
-            if let Some(dll) = PROXY_DLL_OPTIONS.get(combo.selected() as usize) {
-                c.state.borrow_mut().config.optiscaler.injection_dll = (*dll).to_string();
-                c.mark_dirty();
-            }
-        });
-    }
-    defaults_group.add(&dll_row);
-
-    // OptiPatcher
-    let (patcher_ids, patcher_labels) =
-        build_component_version_choices(&data_root, &catalog, ComponentKind::OptiPatcher, true, None);
-    let patcher_sel = patcher_ids
-        .iter()
-        .position(|id| id.eq_ignore_ascii_case(&global.optipatcher))
-        .unwrap_or(0);
-    let patcher_row = build_clean_combo_row(
-        "OptiPatcher",
-        Some("Optional ASI plugin"),
-        &patcher_labels,
-        patcher_sel as u32,
-    );
-    {
-        let c = ctrl.clone();
-        let ids = patcher_ids.clone();
-        patcher_row.connect_selected_notify(move |combo| {
-            if let Some(val) = ids.get(combo.selected() as usize) {
-                c.state.borrow_mut().config.optiscaler.optipatcher = val.clone();
-                c.mark_dirty();
-            }
-        });
-    }
-    defaults_group.add(&patcher_row);
-
-    // Fakenvapi
-    let fake_labels: Vec<String> = FakenvapiMode::ALL
-        .iter()
-        .map(|m| m.display_name().to_string())
-        .collect();
-    let fake_sel = FakenvapiMode::ALL
-        .iter()
-        .position(|m| *m == global.fakenvapi)
-        .unwrap_or(0);
-    let fake_row = build_clean_combo_row(
-        "Fakenvapi (NVAPI / Reflex)",
-        Some("Auto installs nvapi64.dll when XeFG or DLSS-G/Nukem FrameGen is active"),
-        &fake_labels,
-        fake_sel as u32,
-    );
-    {
-        let c = ctrl.clone();
-        fake_row.connect_selected_notify(move |combo| {
-            if let Some(mode) = FakenvapiMode::ALL.get(combo.selected() as usize) {
-                c.state.borrow_mut().config.optiscaler.fakenvapi = *mode;
-                c.mark_dirty();
-            }
-        });
-    }
-    defaults_group.add(&fake_row);
-
-    // Output Upscaler
-    let up_labels: Vec<String> = OutputUpscaler::ALL
-        .iter()
-        .map(|u| u.display_name().to_string())
-        .collect();
-    let up_sel = OutputUpscaler::ALL
-        .iter()
-        .position(|u| *u == global.output_upscaler)
-        .unwrap_or(0);
-    let up_row = build_clean_combo_row("Output Upscaler", None, &up_labels, up_sel as u32);
-    {
-        let c = ctrl.clone();
-        up_row.connect_selected_notify(move |combo| {
-            if let Some(u) = OutputUpscaler::ALL.get(combo.selected() as usize) {
-                c.state.borrow_mut().config.optiscaler.output_upscaler = *u;
-                c.mark_dirty();
-            }
-        });
-    }
-    defaults_group.add(&up_row);
-
-    // Upscaling Quality
-    let qual_labels: Vec<String> = UpscalingQuality::ALL
-        .iter()
-        .map(|q| q.display_name().to_string())
-        .collect();
-    let qual_sel = UpscalingQuality::ALL
-        .iter()
-        .position(|q| *q == global.upscaling_quality)
-        .unwrap_or(0);
-    let qual_row = build_clean_combo_row("Upscaling Quality", None, &qual_labels, qual_sel as u32);
-    {
-        let c = ctrl.clone();
-        qual_row.connect_selected_notify(move |combo| {
-            if let Some(q) = UpscalingQuality::ALL.get(combo.selected() as usize) {
-                let prev = c.state.borrow().config.optiscaler.upscaling_quality;
-                c.state.borrow_mut().config.optiscaler.upscaling_quality = *q;
-                c.mark_dirty();
-                if (prev == UpscalingQuality::Custom) != (*q == UpscalingQuality::Custom) {
-                    let c2 = c.clone();
-                    glib::idle_add_local_once(move || c2.rebuild_current_view());
+        // Injection Proxy DLL
+        let dll_labels: Vec<String> = PROXY_DLL_OPTIONS.iter().map(|s| s.to_string()).collect();
+        let dll_sel = PROXY_DLL_OPTIONS
+            .iter()
+            .position(|d| d.eq_ignore_ascii_case(&global.injection_dll))
+            .unwrap_or(0);
+        let dll_row = build_clean_combo_row(
+            "Injection (Proxy DLL)",
+            Some("How OptiScaler.dll is deployed as"),
+            &dll_labels,
+            dll_sel as u32,
+        );
+        {
+            let c = ctrl.clone();
+            dll_row.connect_selected_notify(move |combo| {
+                if let Some(dll) = PROXY_DLL_OPTIONS.get(combo.selected() as usize) {
+                    c.state.borrow_mut().config.optiscaler.injection_dll = (*dll).to_string();
+                    c.mark_dirty();
                 }
-            }
-        });
-    }
-    defaults_group.add(&qual_row);
+            });
+        }
+        defaults_group.add(&dll_row);
 
-    if global.upscaling_quality == UpscalingQuality::Custom {
-        let ratio_row = adw::EntryRow::builder()
-            .title("Custom Upscale Ratio (1.0 – 6.0)")
-            .text(
-                global
-                    .upscaling_quality_ratio
-                    .as_deref()
-                    .unwrap_or("1.50"),
-            )
-            .build();
-        let c = ctrl.clone();
-        ratio_row.connect_changed(move |er| {
-            let txt = er.text().trim().to_string();
-            c.state
-                .borrow_mut()
-                .config
-                .optiscaler
-                .upscaling_quality_ratio = if txt.is_empty() { None } else { Some(txt) };
-            c.mark_dirty();
-        });
-        defaults_group.add(&ratio_row);
-    }
+        // OptiPatcher
+        let (patcher_ids, patcher_labels) = build_component_version_choices(
+            &data_root,
+            &catalog,
+            ComponentKind::OptiPatcher,
+            true,
+            None,
+        );
+        let patcher_sel = patcher_ids
+            .iter()
+            .position(|id| id.eq_ignore_ascii_case(&global.optipatcher))
+            .unwrap_or(0);
+        let patcher_row = build_clean_combo_row(
+            "OptiPatcher",
+            Some("Optional ASI plugin"),
+            &patcher_labels,
+            patcher_sel as u32,
+        );
+        {
+            let c = ctrl.clone();
+            let ids = patcher_ids.clone();
+            patcher_row.connect_selected_notify(move |combo| {
+                if let Some(val) = ids.get(combo.selected() as usize) {
+                    c.state.borrow_mut().config.optiscaler.optipatcher = val.clone();
+                    c.mark_dirty();
+                }
+            });
+        }
+        defaults_group.add(&patcher_row);
 
-    // Frame Generation button row
-    let fg_row = adw::ActionRow::builder()
-        .title("Frame Generation")
-        .build();
-    let fg_pill_cls = if global.frame_gen.is_active() {
-        Some("gamerun-pill-accent")
-    } else {
-        None
-    };
-    fg_row.add_suffix(&make_pill(&global.frame_gen.summary_label(), fg_pill_cls));
-    let fg_btn = gtk::Button::builder()
-        .label("Configure…")
-        .valign(gtk::Align::Center)
-        .build();
-    {
-        let c = ctrl.clone();
-        let cur_fg = global.frame_gen.clone();
-        fg_btn.connect_clicked(move |_| {
-            let c_save = c.clone();
-            show_frame_gen_dialog(
-                &c,
-                cur_fg.clone(),
-                Rc::new(move |new_fg| {
-                    c_save.state.borrow_mut().config.optiscaler.frame_gen = new_fg;
-                    c_save.mark_dirty();
-                    c_save.rebuild_current_view();
-                }),
-            );
-        });
-    }
-    fg_row.add_suffix(&fg_btn);
-    defaults_group.add(&fg_row);
+        // Fakenvapi
+        let fake_labels: Vec<String> = FakenvapiMode::ALL
+            .iter()
+            .map(|m| m.display_name().to_string())
+            .collect();
+        let fake_sel = FakenvapiMode::ALL
+            .iter()
+            .position(|m| *m == global.fakenvapi)
+            .unwrap_or(0);
+        let fake_row = build_clean_combo_row(
+            "Fakenvapi (NVAPI / Reflex)",
+            Some("Auto installs nvapi64.dll when XeFG or DLSS-G/Nukem FrameGen is active"),
+            &fake_labels,
+            fake_sel as u32,
+        );
+        {
+            let c = ctrl.clone();
+            fake_row.connect_selected_notify(move |combo| {
+                if let Some(mode) = FakenvapiMode::ALL.get(combo.selected() as usize) {
+                    c.state.borrow_mut().config.optiscaler.fakenvapi = *mode;
+                    c.mark_dirty();
+                }
+            });
+        }
+        defaults_group.add(&fake_row);
 
-    // Spoofing
-    let spoof_labels: Vec<String> = SpoofingMode::ALL
-        .iter()
-        .map(|s| s.display_name().to_string())
-        .collect();
-    let spoof_sel = SpoofingMode::ALL
-        .iter()
-        .position(|s| *s == global.spoofing)
-        .unwrap_or(0);
-    let spoof_row = build_clean_combo_row("Spoofing", None, &spoof_labels, spoof_sel as u32);
-    {
-        let c = ctrl.clone();
-        spoof_row.connect_selected_notify(move |combo| {
-            if let Some(s) = SpoofingMode::ALL.get(combo.selected() as usize) {
-                c.state.borrow_mut().config.optiscaler.spoofing = *s;
+        // Output Upscaler
+        let up_labels: Vec<String> = OutputUpscaler::ALL
+            .iter()
+            .map(|u| u.display_name().to_string())
+            .collect();
+        let up_sel = OutputUpscaler::ALL
+            .iter()
+            .position(|u| *u == global.output_upscaler)
+            .unwrap_or(0);
+        let up_row = build_clean_combo_row("Output Upscaler", None, &up_labels, up_sel as u32);
+        {
+            let c = ctrl.clone();
+            up_row.connect_selected_notify(move |combo| {
+                if let Some(u) = OutputUpscaler::ALL.get(combo.selected() as usize) {
+                    c.state.borrow_mut().config.optiscaler.output_upscaler = *u;
+                    c.mark_dirty();
+                }
+            });
+        }
+        defaults_group.add(&up_row);
+
+        // Upscaling Quality
+        let qual_labels: Vec<String> = UpscalingQuality::ALL
+            .iter()
+            .map(|q| q.display_name().to_string())
+            .collect();
+        let qual_sel = UpscalingQuality::ALL
+            .iter()
+            .position(|q| *q == global.upscaling_quality)
+            .unwrap_or(0);
+        let qual_row =
+            build_clean_combo_row("Upscaling Quality", None, &qual_labels, qual_sel as u32);
+        {
+            let c = ctrl.clone();
+            qual_row.connect_selected_notify(move |combo| {
+                if let Some(q) = UpscalingQuality::ALL.get(combo.selected() as usize) {
+                    let prev = c.state.borrow().config.optiscaler.upscaling_quality;
+                    c.state.borrow_mut().config.optiscaler.upscaling_quality = *q;
+                    c.mark_dirty();
+                    if (prev == UpscalingQuality::Custom) != (*q == UpscalingQuality::Custom) {
+                        let c2 = c.clone();
+                        glib::idle_add_local_once(move || c2.rebuild_current_view());
+                    }
+                }
+            });
+        }
+        defaults_group.add(&qual_row);
+
+        if global.upscaling_quality == UpscalingQuality::Custom {
+            let ratio_row = adw::EntryRow::builder()
+                .title("Custom Upscale Ratio (1.0 – 6.0)")
+                .text(global.upscaling_quality_ratio.as_deref().unwrap_or("1.50"))
+                .build();
+            let c = ctrl.clone();
+            ratio_row.connect_changed(move |er| {
+                let txt = er.text().trim().to_string();
+                c.state
+                    .borrow_mut()
+                    .config
+                    .optiscaler
+                    .upscaling_quality_ratio = if txt.is_empty() { None } else { Some(txt) };
                 c.mark_dirty();
-            }
-        });
-    }
-    defaults_group.add(&spoof_row);
+            });
+            defaults_group.add(&ratio_row);
+        }
+
+        // Frame Generation button row
+        let fg_row = adw::ActionRow::builder().title("Frame Generation").build();
+        let fg_pill_cls = if global.frame_gen.is_active() {
+            Some("gamerun-pill-accent")
+        } else {
+            None
+        };
+        fg_row.add_suffix(&make_pill(&global.frame_gen.summary_label(), fg_pill_cls));
+        let fg_btn = gtk::Button::builder()
+            .label("Configure…")
+            .valign(gtk::Align::Center)
+            .build();
+        {
+            let c = ctrl.clone();
+            let cur_fg = global.frame_gen.clone();
+            fg_btn.connect_clicked(move |_| {
+                let c_save = c.clone();
+                show_frame_gen_dialog(
+                    &c,
+                    cur_fg.clone(),
+                    Rc::new(move |new_fg| {
+                        c_save.state.borrow_mut().config.optiscaler.frame_gen = new_fg;
+                        c_save.mark_dirty();
+                        c_save.rebuild_current_view();
+                    }),
+                );
+            });
+        }
+        fg_row.add_suffix(&fg_btn);
+        defaults_group.add(&fg_row);
+
+        // Spoofing
+        let spoof_labels: Vec<String> = SpoofingMode::ALL
+            .iter()
+            .map(|s| s.display_name().to_string())
+            .collect();
+        let spoof_sel = SpoofingMode::ALL
+            .iter()
+            .position(|s| *s == global.spoofing)
+            .unwrap_or(0);
+        let spoof_row = build_clean_combo_row("Spoofing", None, &spoof_labels, spoof_sel as u32);
+        {
+            let c = ctrl.clone();
+            spoof_row.connect_selected_notify(move |combo| {
+                if let Some(s) = SpoofingMode::ALL.get(combo.selected() as usize) {
+                    c.state.borrow_mut().config.optiscaler.spoofing = *s;
+                    c.mark_dirty();
+                }
+            });
+        }
+        defaults_group.add(&spoof_row);
     }
 
     page.add(&defaults_group);
@@ -777,7 +767,12 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .build();
 
     let shortcut_specs: [(&str, &str, &str, &str); 4] = [
-        ("Open Overlay Menu", "ShortcutKey", "Insert", &global.shortcuts.menu),
+        (
+            "Open Overlay Menu",
+            "ShortcutKey",
+            "Insert",
+            &global.shortcuts.menu,
+        ),
         (
             "FPS Overlay Toggle",
             "FpsShortcutKey",
@@ -799,9 +794,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     ];
 
     for (idx, (title, _ini_key, def_name, cur_val)) in shortcut_specs.iter().enumerate() {
-        let row = adw::ActionRow::builder()
-            .title(*title)
-            .build();
+        let row = adw::ActionRow::builder().title(*title).build();
         let is_custom = !cur_val.trim().is_empty() && !cur_val.eq_ignore_ascii_case("auto");
         row.add_suffix(&make_pill(
             &format_vk_label(cur_val, def_name),
@@ -859,17 +852,72 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .build();
 
     let source_fields: [(&str, &str, Option<String>, usize); 11] = [
-        ("Stable Repo", DEFAULT_SOURCE_STABLE, global.sources.stable.clone(), 0),
-        ("Beta Repo", DEFAULT_SOURCE_BETA, global.sources.beta.clone(), 1),
-        ("Nightly Repo", DEFAULT_SOURCE_NIGHTLY, global.sources.nightly.clone(), 2),
-        ("FSR4 INT8 Repo", DEFAULT_SOURCE_FSR4_INT8, global.sources.fsr4_int8.clone(), 3),
-        ("FSR4 FP8 Repo", DEFAULT_SOURCE_FSR4_FP8, global.sources.fsr4_fp8.clone(), 4),
-        ("Fakenvapi Repo", DEFAULT_SOURCE_FAKENVAPI, global.sources.fakenvapi.clone(), 5),
-        ("OptiPatcher Repo", DEFAULT_SOURCE_OPTIPATCHER, global.sources.optipatcher.clone(), 6),
-        ("Nukem FG Repo", DEFAULT_SOURCE_NUKEM_FG, global.sources.nukem_fg.clone(), 7),
-        ("Streamline Repo", DEFAULT_SOURCE_STREAMLINE, global.sources.streamline.clone(), 8),
-        ("XeFGUnlock Repo", DEFAULT_SOURCE_XEFG_UNLOCK, global.sources.xefg_unlock.clone(), 9),
-        ("DLSS Enabler Repo", DEFAULT_SOURCE_DLSS_ENABLER, global.sources.dlss_enabler.clone(), 10),
+        (
+            "Stable Repo",
+            DEFAULT_SOURCE_STABLE,
+            global.sources.stable.clone(),
+            0,
+        ),
+        (
+            "Beta Repo",
+            DEFAULT_SOURCE_BETA,
+            global.sources.beta.clone(),
+            1,
+        ),
+        (
+            "Nightly Repo",
+            DEFAULT_SOURCE_NIGHTLY,
+            global.sources.nightly.clone(),
+            2,
+        ),
+        (
+            "FSR4 INT8 Repo",
+            DEFAULT_SOURCE_FSR4_INT8,
+            global.sources.fsr4_int8.clone(),
+            3,
+        ),
+        (
+            "FSR4 FP8 Repo",
+            DEFAULT_SOURCE_FSR4_FP8,
+            global.sources.fsr4_fp8.clone(),
+            4,
+        ),
+        (
+            "Fakenvapi Repo",
+            DEFAULT_SOURCE_FAKENVAPI,
+            global.sources.fakenvapi.clone(),
+            5,
+        ),
+        (
+            "OptiPatcher Repo",
+            DEFAULT_SOURCE_OPTIPATCHER,
+            global.sources.optipatcher.clone(),
+            6,
+        ),
+        (
+            "Nukem FG Repo",
+            DEFAULT_SOURCE_NUKEM_FG,
+            global.sources.nukem_fg.clone(),
+            7,
+        ),
+        (
+            "Streamline Repo",
+            DEFAULT_SOURCE_STREAMLINE,
+            global.sources.streamline.clone(),
+            8,
+        ),
+        (
+            "XeFGUnlock Repo",
+            DEFAULT_SOURCE_XEFG_UNLOCK,
+            global.sources.xefg_unlock.clone(),
+            9,
+        ),
+        (
+            "DLSS Enabler Repo",
+            DEFAULT_SOURCE_DLSS_ENABLER,
+            global.sources.dlss_enabler.clone(),
+            10,
+        ),
     ];
 
     for (label, default_repo, current, slot_idx) in source_fields {
@@ -934,18 +982,17 @@ pub fn build_game_section(
     let resolved = ResolvedOptiScalerConfig::resolve(&global, &game_opti);
     let manifest = load_manifest(&state_root, game_key);
 
-    let detected_target_dir: Option<PathBuf> = resolved.target_dir.clone().or_else(|| {
-        install_dir.and_then(|dir| detect_exe_dir(dir, display_name))
-    });
+    let detected_target_dir: Option<PathBuf> = resolved
+        .target_dir
+        .clone()
+        .or_else(|| install_dir.and_then(|dir| detect_exe_dir(dir, display_name)));
 
     let container = gtk::Box::new(gtk::Orientation::Vertical, 10);
 
     // 1. Header + Primary Action Bar first (OptiScaler [Installed] + Apply/Install + Uninstall)
     let top_group = adw::PreferencesGroup::builder()
         .title("OptiScaler")
-        .description(
-            "Install OptiScaler into this game to automatically.",
-        )
+        .description("Install OptiScaler into this game to automatically.")
         .build();
 
     let action_bar = gtk::Box::new(gtk::Orientation::Horizontal, 12);
@@ -957,10 +1004,7 @@ pub fn build_game_section(
 
     let status_top = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     let (status_title, status_detail) = if let Some(ref m) = manifest {
-        (
-            "OptiScaler".to_string(),
-            format_manifest_details(m),
-        )
+        ("OptiScaler".to_string(), format_manifest_details(m))
     } else {
         (
             "Not Installed".to_string(),
@@ -1044,7 +1088,14 @@ pub fn build_game_section(
                         btn.set_sensitive(true);
                         c.end_activity();
                         match res {
-                            Ok((SyncOutcome::Synced { files_written, mut warnings, .. }, dl_w)) => {
+                            Ok((
+                                SyncOutcome::Synced {
+                                    files_written,
+                                    mut warnings,
+                                    ..
+                                },
+                                dl_w,
+                            )) => {
                                 mutate_game_opti(&c, &gk, &dn, launcher, |o| o.enabled = true);
                                 warnings.extend(dl_w);
                                 if warnings.is_empty() {
@@ -1378,307 +1429,319 @@ pub fn build_game_section(
 
     // OptiScaler-only per-game overrides (hidden in FSR4 swap-only mode)
     if resolved.uses_optiscaler() {
-    // Injection DLL override
-    let mut g_dll_labels = vec![format!("Use Global ({})", global.injection_dll)];
-    g_dll_labels.extend(PROXY_DLL_OPTIONS.iter().map(|s| s.to_string()));
-    let g_dll_sel = match &game_opti.injection_dll {
-        None => 0,
-        Some(d) => PROXY_DLL_OPTIONS
-            .iter()
-            .position(|p| p.eq_ignore_ascii_case(d))
-            .map(|i| i + 1)
-            .unwrap_or(0),
-    };
-    let g_dll_row =
-        build_clean_combo_row("Injection (Proxy DLL)", None, &g_dll_labels, g_dll_sel as u32);
-    {
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        g_dll_row.connect_selected_notify(move |combo| {
-            let idx = combo.selected() as usize;
-            let val = if idx == 0 {
-                None
-            } else {
-                PROXY_DLL_OPTIONS.get(idx - 1).map(|s| (*s).to_string())
-            };
-            mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.injection_dll = val);
-        });
-    }
-    ov_exp.add_row(&g_dll_row);
-
-    // OptiPatcher override
-    let (g_patch_ids, g_patch_labels) = build_component_version_choices(
-        &data_root,
-        &catalog,
-        ComponentKind::OptiPatcher,
-        true,
-        Some(&global.optipatcher),
-    );
-    let g_patch_sel = match &game_opti.optipatcher {
-        None => 0,
-        Some(v) => g_patch_ids
-            .iter()
-            .position(|id| id.eq_ignore_ascii_case(v))
-            .unwrap_or(0),
-    };
-    let g_patch_row =
-        build_clean_combo_row("OptiPatcher", None, &g_patch_labels, g_patch_sel as u32);
-    {
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        let ids = g_patch_ids.clone();
-        g_patch_row.connect_selected_notify(move |combo| {
-            let idx = combo.selected() as usize;
-            let val = if idx == 0 {
-                None
-            } else {
-                ids.get(idx).cloned()
-            };
-            mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.optipatcher = val);
-        });
-    }
-    ov_exp.add_row(&g_patch_row);
-
-    // Output Upscaler override
-    let mut g_up_labels = vec![format!(
-        "Use Global ({})",
-        global.output_upscaler.display_name()
-    )];
-    g_up_labels.extend(OutputUpscaler::ALL.iter().map(|u| u.display_name().to_string()));
-    let g_up_sel = match game_opti.output_upscaler {
-        None => 0,
-        Some(u) => OutputUpscaler::ALL
-            .iter()
-            .position(|x| *x == u)
-            .map(|i| i + 1)
-            .unwrap_or(0),
-    };
-    let g_up_row = build_clean_combo_row("Output Upscaler", None, &g_up_labels, g_up_sel as u32);
-    {
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        g_up_row.connect_selected_notify(move |combo| {
-            let idx = combo.selected() as usize;
-            let val = if idx == 0 {
-                None
-            } else {
-                OutputUpscaler::ALL.get(idx - 1).copied()
-            };
-            mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.output_upscaler = val);
-        });
-    }
-    ov_exp.add_row(&g_up_row);
-
-    // Upscaling Quality override
-    let mut g_q_labels = vec![format!(
-        "Use Global ({})",
-        global.upscaling_quality.display_name()
-    )];
-    g_q_labels.extend(
-        UpscalingQuality::ALL
-            .iter()
-            .map(|q| q.display_name().to_string()),
-    );
-    let g_q_sel = match game_opti.upscaling_quality {
-        None => 0,
-        Some(q) => UpscalingQuality::ALL
-            .iter()
-            .position(|x| *x == q)
-            .map(|i| i + 1)
-            .unwrap_or(0),
-    };
-    let g_q_row = build_clean_combo_row("Upscaling Quality", None, &g_q_labels, g_q_sel as u32);
-    {
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        g_q_row.connect_selected_notify(move |combo| {
-            let idx = combo.selected() as usize;
-            let val = if idx == 0 {
-                None
-            } else {
-                UpscalingQuality::ALL.get(idx - 1).copied()
-            };
-            mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.upscaling_quality = val);
-        });
-    }
-    ov_exp.add_row(&g_q_row);
-
-    // Frame Generation override row
-    let fg_is_overridden = game_opti
-        .frame_gen
-        .as_ref()
-        .is_some_and(|fg| !fg.is_empty());
-    let g_fg_row = adw::ActionRow::builder()
-        .title("Frame Generation")
-        .subtitle(if fg_is_overridden {
-            "Per-game override active"
-        } else {
-            "Inheriting global Frame Generation settings"
-        })
-        .build();
-    g_fg_row.add_suffix(&make_pill(
-        &resolved.frame_gen.summary_label(),
-        if fg_is_overridden {
-            Some("gamerun-pill-accent")
-        } else {
-            None
-        },
-    ));
-    let g_fg_btn = gtk::Button::builder()
-        .label("Configure…")
-        .valign(gtk::Align::Center)
-        .build();
-    {
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        let cur_fg = resolved.frame_gen.clone();
-        g_fg_btn.connect_clicked(move |_| {
-            let c_save = c.clone();
-            let gk = gkey.clone();
-            let dn = dname.clone();
-            show_frame_gen_dialog(
-                &c,
-                cur_fg.clone(),
-                Rc::new(move |new_fg| {
-                    mutate_game_opti(&c_save, &gk, &dn, launcher, |o| {
-                        o.frame_gen = Some(FrameGenOverride {
-                            output: Some(new_fg.output),
-                            multiplier: Some(new_fg.multiplier),
-                            route: Some(new_fg.route),
-                            ..Default::default()
-                        });
-                    });
-                    c_save.rebuild_current_view();
-                }),
-            );
-        });
-    }
-    g_fg_row.add_suffix(&g_fg_btn);
-    if fg_is_overridden {
-        let reset_fg = gtk::Button::builder()
-            .icon_name("edit-undo-symbolic")
-            .tooltip_text("Reset Frame Generation to global default")
-            .css_classes(["flat"])
-            .valign(gtk::Align::Center)
-            .build();
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        reset_fg.connect_clicked(move |_| {
-            mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.frame_gen = None);
-            c.rebuild_current_view();
-        });
-        g_fg_row.add_suffix(&reset_fg);
-    }
-    ov_exp.add_row(&g_fg_row);
-
-    // Spoofing override
-    let mut g_sp_labels = vec![format!("Use Global ({})", global.spoofing.display_name())];
-    g_sp_labels.extend(SpoofingMode::ALL.iter().map(|s| s.display_name().to_string()));
-    let g_sp_sel = match game_opti.spoofing {
-        None => 0,
-        Some(s) => SpoofingMode::ALL
-            .iter()
-            .position(|x| *x == s)
-            .map(|i| i + 1)
-            .unwrap_or(0),
-    };
-    let g_sp_row = build_clean_combo_row("Spoofing", None, &g_sp_labels, g_sp_sel as u32);
-    {
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        g_sp_row.connect_selected_notify(move |combo| {
-            let idx = combo.selected() as usize;
-            let val = if idx == 0 {
-                None
-            } else {
-                SpoofingMode::ALL.get(idx - 1).copied()
-            };
-            mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.spoofing = val);
-        });
-    }
-    ov_exp.add_row(&g_sp_row);
-
-    // Per-game Menu Shortcut override (most commonly customized per game)
-    let menu_ov = game_opti
-        .shortcuts
-        .as_ref()
-        .and_then(|s| s.menu.as_deref());
-    let g_key_row = adw::ActionRow::builder()
-        .title("Menu Shortcut Key")
-        .subtitle(if menu_ov.is_some() {
-            "Per-game override ([Menu] ShortcutKey)"
-        } else {
-            "Inheriting global menu shortcut"
-        })
-        .build();
-    g_key_row.add_suffix(&make_pill(
-        &format_vk_label(&resolved.shortcuts.menu, "Insert"),
-        if menu_ov.is_some() {
-            Some("gamerun-pill-accent")
-        } else {
-            None
-        },
-    ));
-    let g_key_btn = gtk::Button::builder()
-        .label("Change…")
-        .valign(gtk::Align::Center)
-        .build();
-    {
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        let cur = resolved.shortcuts.menu.clone();
-        g_key_btn.connect_clicked(move |_| {
-            let c_save = c.clone();
-            let gk = gkey.clone();
-            let dn = dname.clone();
-            show_shortcut_key_dialog(
-                &c,
-                "Menu Shortcut Key (Per-Game)",
-                "Insert",
-                &cur,
-                Rc::new(move |new_code| {
-                    mutate_game_opti(&c_save, &gk, &dn, launcher, |o| {
-                        let sc = o.shortcuts.get_or_insert_with(ShortcutKeysOverride::default);
-                        sc.menu = Some(new_code);
-                    });
-                    c_save.rebuild_current_view();
-                }),
-            );
-        });
-    }
-    g_key_row.add_suffix(&g_key_btn);
-    if menu_ov.is_some() {
-        let reset_k = gtk::Button::builder()
-            .icon_name("edit-undo-symbolic")
-            .tooltip_text("Reset shortcut to global default")
-            .css_classes(["flat"])
-            .valign(gtk::Align::Center)
-            .build();
-        let c = ctrl.clone();
-        let gkey = game_key.to_string();
-        let dname = display_name.to_string();
-        reset_k.connect_clicked(move |_| {
-            mutate_game_opti(&c, &gkey, &dname, launcher, |o| {
-                if let Some(sc) = o.shortcuts.as_mut() {
-                    sc.menu = None;
-                    if sc.is_empty() {
-                        o.shortcuts = None;
-                    }
-                }
+        // Injection DLL override
+        let mut g_dll_labels = vec![format!("Use Global ({})", global.injection_dll)];
+        g_dll_labels.extend(PROXY_DLL_OPTIONS.iter().map(|s| s.to_string()));
+        let g_dll_sel = match &game_opti.injection_dll {
+            None => 0,
+            Some(d) => PROXY_DLL_OPTIONS
+                .iter()
+                .position(|p| p.eq_ignore_ascii_case(d))
+                .map(|i| i + 1)
+                .unwrap_or(0),
+        };
+        let g_dll_row = build_clean_combo_row(
+            "Injection (Proxy DLL)",
+            None,
+            &g_dll_labels,
+            g_dll_sel as u32,
+        );
+        {
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            g_dll_row.connect_selected_notify(move |combo| {
+                let idx = combo.selected() as usize;
+                let val = if idx == 0 {
+                    None
+                } else {
+                    PROXY_DLL_OPTIONS.get(idx - 1).map(|s| (*s).to_string())
+                };
+                mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.injection_dll = val);
             });
-            c.rebuild_current_view();
-        });
-        g_key_row.add_suffix(&reset_k);
-    }
-    ov_exp.add_row(&g_key_row);
+        }
+        ov_exp.add_row(&g_dll_row);
+
+        // OptiPatcher override
+        let (g_patch_ids, g_patch_labels) = build_component_version_choices(
+            &data_root,
+            &catalog,
+            ComponentKind::OptiPatcher,
+            true,
+            Some(&global.optipatcher),
+        );
+        let g_patch_sel = match &game_opti.optipatcher {
+            None => 0,
+            Some(v) => g_patch_ids
+                .iter()
+                .position(|id| id.eq_ignore_ascii_case(v))
+                .unwrap_or(0),
+        };
+        let g_patch_row =
+            build_clean_combo_row("OptiPatcher", None, &g_patch_labels, g_patch_sel as u32);
+        {
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            let ids = g_patch_ids.clone();
+            g_patch_row.connect_selected_notify(move |combo| {
+                let idx = combo.selected() as usize;
+                let val = if idx == 0 {
+                    None
+                } else {
+                    ids.get(idx).cloned()
+                };
+                mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.optipatcher = val);
+            });
+        }
+        ov_exp.add_row(&g_patch_row);
+
+        // Output Upscaler override
+        let mut g_up_labels = vec![format!(
+            "Use Global ({})",
+            global.output_upscaler.display_name()
+        )];
+        g_up_labels.extend(
+            OutputUpscaler::ALL
+                .iter()
+                .map(|u| u.display_name().to_string()),
+        );
+        let g_up_sel = match game_opti.output_upscaler {
+            None => 0,
+            Some(u) => OutputUpscaler::ALL
+                .iter()
+                .position(|x| *x == u)
+                .map(|i| i + 1)
+                .unwrap_or(0),
+        };
+        let g_up_row =
+            build_clean_combo_row("Output Upscaler", None, &g_up_labels, g_up_sel as u32);
+        {
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            g_up_row.connect_selected_notify(move |combo| {
+                let idx = combo.selected() as usize;
+                let val = if idx == 0 {
+                    None
+                } else {
+                    OutputUpscaler::ALL.get(idx - 1).copied()
+                };
+                mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.output_upscaler = val);
+            });
+        }
+        ov_exp.add_row(&g_up_row);
+
+        // Upscaling Quality override
+        let mut g_q_labels = vec![format!(
+            "Use Global ({})",
+            global.upscaling_quality.display_name()
+        )];
+        g_q_labels.extend(
+            UpscalingQuality::ALL
+                .iter()
+                .map(|q| q.display_name().to_string()),
+        );
+        let g_q_sel = match game_opti.upscaling_quality {
+            None => 0,
+            Some(q) => UpscalingQuality::ALL
+                .iter()
+                .position(|x| *x == q)
+                .map(|i| i + 1)
+                .unwrap_or(0),
+        };
+        let g_q_row = build_clean_combo_row("Upscaling Quality", None, &g_q_labels, g_q_sel as u32);
+        {
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            g_q_row.connect_selected_notify(move |combo| {
+                let idx = combo.selected() as usize;
+                let val = if idx == 0 {
+                    None
+                } else {
+                    UpscalingQuality::ALL.get(idx - 1).copied()
+                };
+                mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.upscaling_quality = val);
+            });
+        }
+        ov_exp.add_row(&g_q_row);
+
+        // Frame Generation override row
+        let fg_is_overridden = game_opti
+            .frame_gen
+            .as_ref()
+            .is_some_and(|fg| !fg.is_empty());
+        let g_fg_row = adw::ActionRow::builder()
+            .title("Frame Generation")
+            .subtitle(if fg_is_overridden {
+                "Per-game override active"
+            } else {
+                "Inheriting global Frame Generation settings"
+            })
+            .build();
+        g_fg_row.add_suffix(&make_pill(
+            &resolved.frame_gen.summary_label(),
+            if fg_is_overridden {
+                Some("gamerun-pill-accent")
+            } else {
+                None
+            },
+        ));
+        let g_fg_btn = gtk::Button::builder()
+            .label("Configure…")
+            .valign(gtk::Align::Center)
+            .build();
+        {
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            let cur_fg = resolved.frame_gen.clone();
+            g_fg_btn.connect_clicked(move |_| {
+                let c_save = c.clone();
+                let gk = gkey.clone();
+                let dn = dname.clone();
+                show_frame_gen_dialog(
+                    &c,
+                    cur_fg.clone(),
+                    Rc::new(move |new_fg| {
+                        mutate_game_opti(&c_save, &gk, &dn, launcher, |o| {
+                            o.frame_gen = Some(FrameGenOverride {
+                                output: Some(new_fg.output),
+                                multiplier: Some(new_fg.multiplier),
+                                route: Some(new_fg.route),
+                                ..Default::default()
+                            });
+                        });
+                        c_save.rebuild_current_view();
+                    }),
+                );
+            });
+        }
+        g_fg_row.add_suffix(&g_fg_btn);
+        if fg_is_overridden {
+            let reset_fg = gtk::Button::builder()
+                .icon_name("edit-undo-symbolic")
+                .tooltip_text("Reset Frame Generation to global default")
+                .css_classes(["flat"])
+                .valign(gtk::Align::Center)
+                .build();
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            reset_fg.connect_clicked(move |_| {
+                mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.frame_gen = None);
+                c.rebuild_current_view();
+            });
+            g_fg_row.add_suffix(&reset_fg);
+        }
+        ov_exp.add_row(&g_fg_row);
+
+        // Spoofing override
+        let mut g_sp_labels = vec![format!("Use Global ({})", global.spoofing.display_name())];
+        g_sp_labels.extend(
+            SpoofingMode::ALL
+                .iter()
+                .map(|s| s.display_name().to_string()),
+        );
+        let g_sp_sel = match game_opti.spoofing {
+            None => 0,
+            Some(s) => SpoofingMode::ALL
+                .iter()
+                .position(|x| *x == s)
+                .map(|i| i + 1)
+                .unwrap_or(0),
+        };
+        let g_sp_row = build_clean_combo_row("Spoofing", None, &g_sp_labels, g_sp_sel as u32);
+        {
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            g_sp_row.connect_selected_notify(move |combo| {
+                let idx = combo.selected() as usize;
+                let val = if idx == 0 {
+                    None
+                } else {
+                    SpoofingMode::ALL.get(idx - 1).copied()
+                };
+                mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.spoofing = val);
+            });
+        }
+        ov_exp.add_row(&g_sp_row);
+
+        // Per-game Menu Shortcut override (most commonly customized per game)
+        let menu_ov = game_opti.shortcuts.as_ref().and_then(|s| s.menu.as_deref());
+        let g_key_row = adw::ActionRow::builder()
+            .title("Menu Shortcut Key")
+            .subtitle(if menu_ov.is_some() {
+                "Per-game override ([Menu] ShortcutKey)"
+            } else {
+                "Inheriting global menu shortcut"
+            })
+            .build();
+        g_key_row.add_suffix(&make_pill(
+            &format_vk_label(&resolved.shortcuts.menu, "Insert"),
+            if menu_ov.is_some() {
+                Some("gamerun-pill-accent")
+            } else {
+                None
+            },
+        ));
+        let g_key_btn = gtk::Button::builder()
+            .label("Change…")
+            .valign(gtk::Align::Center)
+            .build();
+        {
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            let cur = resolved.shortcuts.menu.clone();
+            g_key_btn.connect_clicked(move |_| {
+                let c_save = c.clone();
+                let gk = gkey.clone();
+                let dn = dname.clone();
+                show_shortcut_key_dialog(
+                    &c,
+                    "Menu Shortcut Key (Per-Game)",
+                    "Insert",
+                    &cur,
+                    Rc::new(move |new_code| {
+                        mutate_game_opti(&c_save, &gk, &dn, launcher, |o| {
+                            let sc = o
+                                .shortcuts
+                                .get_or_insert_with(ShortcutKeysOverride::default);
+                            sc.menu = Some(new_code);
+                        });
+                        c_save.rebuild_current_view();
+                    }),
+                );
+            });
+        }
+        g_key_row.add_suffix(&g_key_btn);
+        if menu_ov.is_some() {
+            let reset_k = gtk::Button::builder()
+                .icon_name("edit-undo-symbolic")
+                .tooltip_text("Reset shortcut to global default")
+                .css_classes(["flat"])
+                .valign(gtk::Align::Center)
+                .build();
+            let c = ctrl.clone();
+            let gkey = game_key.to_string();
+            let dname = display_name.to_string();
+            reset_k.connect_clicked(move |_| {
+                mutate_game_opti(&c, &gkey, &dname, launcher, |o| {
+                    if let Some(sc) = o.shortcuts.as_mut() {
+                        sc.menu = None;
+                        if sc.is_empty() {
+                            o.shortcuts = None;
+                        }
+                    }
+                });
+                c.rebuild_current_view();
+            });
+            g_key_row.add_suffix(&reset_k);
+        }
+        ov_exp.add_row(&g_key_row);
     }
 
     group.add(&ov_exp);
@@ -1836,7 +1899,9 @@ pub fn show_shortcut_key_dialog(
 
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
-        .description("Click Capture Key and press any key, or choose from common Virtual-Key presets.")
+        .description(
+            "Click Capture Key and press any key, or choose from common Virtual-Key presets.",
+        )
         .build();
 
     let current_code = Rc::new(RefCell::new(if current.trim().is_empty() {
@@ -2221,10 +2286,7 @@ fn build_component_version_choices(
 
 enum BulkUpdateMsg {
     Progress(String, Option<f64>),
-    Done {
-        updated: usize,
-        failed: Vec<String>,
-    },
+    Done { updated: usize, failed: Vec<String> },
 }
 
 fn format_manifest_details(m: &InstallManifest) -> String {

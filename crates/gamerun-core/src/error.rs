@@ -29,7 +29,9 @@ pub enum GamerunError {
     #[error("VDF parse error: {0}")]
     VdfParse(String),
 
-    #[error("Steam is currently running; close Steam completely before modifying Steam configuration files")]
+    #[error(
+        "Steam is currently running; close Steam completely before modifying Steam configuration files"
+    )]
     SteamRunning,
 
     #[error("Steam userdata or config VDF not found: {0}")]

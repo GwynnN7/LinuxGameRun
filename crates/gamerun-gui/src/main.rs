@@ -143,10 +143,7 @@ fn run_error_dialog(err_args: ErrorDialogArgs) -> glib::ExitCode {
         let a = args_rc.clone();
         let toolbar = adw::ToolbarView::new();
         let header = adw::HeaderBar::builder()
-            .title_widget(&adw::WindowTitle::new(
-                "LinuxGameRun",
-                "Launch Failed",
-            ))
+            .title_widget(&adw::WindowTitle::new("LinuxGameRun", "Launch Failed"))
             .build();
         toolbar.add_top_bar(&header);
 
@@ -503,8 +500,7 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
     let launcher_paths_action = gio::SimpleAction::new("launcher-paths", None);
     {
         let c = ctrl.clone();
-        launcher_paths_action
-            .connect_activate(move |_, _| dialogs::show_launcher_paths_dialog(&c));
+        launcher_paths_action.connect_activate(move |_, _| dialogs::show_launcher_paths_dialog(&c));
     }
     window.add_action(&launcher_paths_action);
 

@@ -70,7 +70,7 @@ impl InstalledProtonTool {
             .as_ref()
             .and_then(|m| m.installed_tag.as_deref())
             .filter(|s| !s.trim().is_empty())
-            .or_else(|| self.version_text.as_deref())
+            .or(self.version_text.as_deref())
     }
 }
 
@@ -429,11 +429,7 @@ pub fn find_rolling_update<'a>(
             || m.eq_ignore_ascii_case(&candidate.expected_dir_name)
     });
 
-    if is_up_to_date {
-        None
-    } else {
-        Some(candidate)
-    }
+    if is_up_to_date { None } else { Some(candidate) }
 }
 
 /// Computes total file size in bytes without following symlinks.
@@ -535,14 +531,12 @@ pub fn uninstall_tool(install_dir: &Path, tool_path: &Path) -> Result<()> {
 
 /// Returns `true` if a catalog release appears to be installed already in `installed`
 /// (either as a pinned version or as the current build inside a rolling Latest slot).
-pub fn is_release_installed(
-    installed: &[InstalledProtonTool],
-    entry: &ProtonReleaseEntry,
-) -> bool {
+pub fn is_release_installed(installed: &[InstalledProtonTool], entry: &ProtonReleaseEntry) -> bool {
     let legacy_ge = format!("Proton-{}", entry.tag);
     installed.iter().any(|t| {
         t.dir_name.eq_ignore_ascii_case(&entry.expected_dir_name)
-            || t.internal_name.eq_ignore_ascii_case(&entry.expected_dir_name)
+            || t.internal_name
+                .eq_ignore_ascii_case(&entry.expected_dir_name)
             || t.dir_name.eq_ignore_ascii_case(&entry.tag)
             || t.internal_name.eq_ignore_ascii_case(&entry.tag)
             || t.dir_name.eq_ignore_ascii_case(&entry.release_tag)
@@ -585,7 +579,7 @@ pub fn find_steam_games_using_tool(
             matched.push((app_id.clone(), name));
         }
     }
-    matched.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
+    matched.sort_by_key(|a| a.1.to_ascii_lowercase());
     matched
 }
 
@@ -613,6 +607,6 @@ pub fn find_heroic_games_using_tool(
             matched.push((app_name.clone(), name));
         }
     }
-    matched.sort_by(|a, b| a.1.to_ascii_lowercase().cmp(&b.1.to_ascii_lowercase()));
+    matched.sort_by_key(|a| a.1.to_ascii_lowercase());
     matched
 }

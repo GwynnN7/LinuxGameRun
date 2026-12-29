@@ -78,7 +78,8 @@ impl IniDocument {
         }
 
         if let Some(insert_after) = section_last_content_idx {
-            self.lines.insert(insert_after + 1, format!("{key}={value}"));
+            self.lines
+                .insert(insert_after + 1, format!("{key}={value}"));
         } else {
             if !self.lines.is_empty() && !self.lines.last().is_some_and(|l| l.trim().is_empty()) {
                 self.lines.push(String::new());
@@ -395,11 +396,10 @@ pub fn format_vk_label(raw: &str, auto_default_name: &str) -> String {
         .strip_prefix("0x")
         .or_else(|| trimmed.strip_prefix("0X"))
         && let Ok(val) = u32::from_str_radix(hex, 16)
+        && ((0x41..=0x5A).contains(&val) || (0x30..=0x39).contains(&val))
     {
-        if (0x41..=0x5A).contains(&val) || (0x30..=0x39).contains(&val) {
-            let ch = char::from_u32(val).unwrap_or('?');
-            return format!("{ch} (0x{val:02X})");
-        }
+        let ch = char::from_u32(val).unwrap_or('?');
+        return format!("{ch} (0x{val:02X})");
     }
     trimmed.to_string()
 }

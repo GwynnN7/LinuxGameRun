@@ -126,9 +126,11 @@ fn steam_config_vdf_compat_tool_mapping_patch_roundtrip() {
 	}
 }
 "#;
-    let patched_fresh =
-        patch_steam_compat_tool_mapping(fresh_vdf, &[("400".to_string(), Some("GE-Proton9-25".to_string()))])
-            .unwrap();
+    let patched_fresh = patch_steam_compat_tool_mapping(
+        fresh_vdf,
+        &[("400".to_string(), Some("GE-Proton9-25".to_string()))],
+    )
+    .unwrap();
     assert!(patched_fresh.contains("\"CompatToolMapping\""));
     assert!(patched_fresh.contains("\"GE-Proton9-25\""));
 }
@@ -271,7 +273,10 @@ fn installed_tools_scanning_vdf_sorting_usage_and_safe_uninstall() {
         .filter(|t| t.dir_name.starts_with("GE-Proton"))
         .map(|t| t.dir_name.as_str())
         .collect();
-    assert_eq!(ge_order, vec!["GE-Proton10-1", "GE-Proton9-25", "GE-Proton9-4"]);
+    assert_eq!(
+        ge_order,
+        vec!["GE-Proton10-1", "GE-Proton9-25", "GE-Proton9-4"]
+    );
 
     let sample_release = ProtonReleaseEntry {
         tag: "GE-Proton9-25".to_string(),
@@ -405,7 +410,10 @@ fn proton_config_toml_roundtrip_and_targets() {
 
     let serialized = cfg.to_toml_pretty().unwrap();
     let parsed = Config::from_toml_str(&serialized, Path::new("config.toml")).unwrap();
-    assert_eq!(parsed.proton.github_token.as_deref(), Some("ghp_example123"));
+    assert_eq!(
+        parsed.proton.github_token.as_deref(),
+        Some("ghp_example123")
+    );
     assert_eq!(
         parsed.proton.custom_install_dir.as_deref(),
         Some("/tmp/custom-proton")
@@ -422,8 +430,10 @@ fn proton_config_toml_roundtrip_and_targets() {
 
     // Catalog save/load roundtrip
     let dir = TempDir::new().unwrap();
-    let mut cat = ProtonCatalog::default();
-    cat.last_checked_unix = Some(1_700_000_000);
+    let mut cat = ProtonCatalog {
+        last_checked_unix: Some(1_700_000_000),
+        ..Default::default()
+    };
     cat.sources.insert(
         "ge-proton".to_string(),
         vec![ProtonReleaseEntry {
@@ -452,7 +462,8 @@ fn cpuinfo_hwcaps_parsing() {
     assert!(caps.contains("x86_64_v3"));
     assert!(!caps.contains("x86_64_v4"));
 
-    let v4_cpuinfo = "flags : ssse3 sse4_1 sse4_2 avx avx2 avx512f avx512bw avx512cd avx512dq avx512vl\n";
+    let v4_cpuinfo =
+        "flags : ssse3 sse4_1 sse4_2 avx avx2 avx512f avx512bw avx512cd avx512dq avx512vl\n";
     let caps4 = parse_x86_hwcaps_from_cpuinfo(v4_cpuinfo);
     assert!(caps4.contains("x86_64_v4"));
 }
@@ -604,7 +615,10 @@ fn rolling_latest_detection_clean_names_and_rename() {
         format_clean_display_name("proton-cachyos-11.0-20261204-slr-x86_64"),
         "Proton-CachyOS 11.0-20261204"
     );
-    assert_eq!(format_clean_display_name("GE-Proton11-19"), "GE-Proton11-19");
+    assert_eq!(
+        format_clean_display_name("GE-Proton11-19"),
+        "GE-Proton11-19"
+    );
 
     let dir = TempDir::new().unwrap();
     let compat_dir = dir.path().join("compatibilitytools.d");

@@ -135,7 +135,8 @@ impl AppState {
         for opts in by_group.values_mut() {
             opts.sort_by_key(|(idx, opt)| (opt.priority, *idx));
         }
-        let mut ordered: Vec<(String, Vec<(usize, OptionDef)>)> = Vec::with_capacity(by_group.len());
+        let mut ordered: Vec<(String, Vec<(usize, OptionDef)>)> =
+            Vec::with_capacity(by_group.len());
         for key in ["Wrappers", "Environment", "Game Arguments"] {
             if let Some(items) = by_group.remove(key) {
                 ordered.push((key.to_string(), items));
@@ -181,7 +182,10 @@ impl AppState {
                 _ => ("gamerun %command%".to_string(), "Default preset"),
             },
             ActiveView::SessionRules => (
-                format!("gamerun --session {} -- %command%", self.selected_session_id),
+                format!(
+                    "gamerun --session {} -- %command%",
+                    self.selected_session_id
+                ),
                 if self.selected_session_id == STEAMOS_SESSION_ID {
                     "Automatic on SteamOS"
                 } else {

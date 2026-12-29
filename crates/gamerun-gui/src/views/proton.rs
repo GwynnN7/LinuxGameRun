@@ -256,10 +256,10 @@ fn build_steam_global_default_group(
     let is_missing_global = choice_labels
         .get(selected_idx)
         .is_some_and(|l| l.ends_with("(Not installed)"));
-    let sub_text = if is_missing_global
-        && let Some(ref name) = current_global
-    {
-        format!("Steam config.vdf still points to removed '{name}', pick an installed tool and click Apply")
+    let sub_text = if is_missing_global && let Some(ref name) = current_global {
+        format!(
+            "Steam config.vdf still points to removed '{name}', pick an installed tool and click Apply"
+        )
     } else {
         "Used by Steam games globally".to_string()
     };
@@ -294,8 +294,11 @@ fn build_steam_global_default_group(
         apply_btn.connect_clicked(move |_| {
             let idx = dd.selected() as usize;
             let chosen = ids.get(idx).cloned().flatten();
-            match apply_compat_tool_mappings(&sr, &[("0".to_string(), chosen.clone())], &backups_dir())
-            {
+            match apply_compat_tool_mappings(
+                &sr,
+                &[("0".to_string(), chosen.clone())],
+                &backups_dir(),
+            ) {
                 Ok(_) => {
                     let msg = match chosen {
                         Some(name) => format!("Steam global default set to {name} (backup saved)"),
@@ -371,32 +374,29 @@ fn build_install_group(
             let dr = proton_data_root();
             btn.set_sensitive(false);
             c.begin_activity("Fetching Proton releases...");
-            run_background(
-                move || refresh_proton_catalog(&dr, &pcfg, true),
-                {
-                    let c = c.clone();
-                    let btn = btn.clone();
-                    move |res: gamerun_core::Result<ProtonCatalogRefreshResult>| {
-                        btn.set_sensitive(true);
-                        c.end_activity();
-                        match res {
-                            Ok(r) => {
-                                if r.warnings.is_empty() {
-                                    c.toast("Proton release catalog updated");
-                                } else {
-                                    c.toast(&format!(
-                                        "Catalog updated with {} warning(s): {}",
-                                        r.warnings.len(),
-                                        r.warnings[0]
-                                    ));
-                                }
-                                c.rebuild_current_view();
+            run_background(move || refresh_proton_catalog(&dr, &pcfg, true), {
+                let c = c.clone();
+                let btn = btn.clone();
+                move |res: gamerun_core::Result<ProtonCatalogRefreshResult>| {
+                    btn.set_sensitive(true);
+                    c.end_activity();
+                    match res {
+                        Ok(r) => {
+                            if r.warnings.is_empty() {
+                                c.toast("Proton release catalog updated");
+                            } else {
+                                c.toast(&format!(
+                                    "Catalog updated with {} warning(s): {}",
+                                    r.warnings.len(),
+                                    r.warnings[0]
+                                ));
                             }
-                            Err(err) => c.toast(&format!("Catalog refresh failed: {err}")),
+                            c.rebuild_current_view();
                         }
+                        Err(err) => c.toast(&format!("Catalog refresh failed: {err}")),
                     }
-                },
-            );
+                }
+            });
         });
     }
     src_row.add_suffix(&refresh_btn);
@@ -512,7 +512,9 @@ fn build_install_group(
                 let mut summary = if as_latest {
                     format!("{slot_name} ← {}", entry.tag)
                 } else {
-                    gamerun_core::proton::install::format_clean_display_name(&entry.expected_dir_name)
+                    gamerun_core::proton::install::format_clean_display_name(
+                        &entry.expected_dir_name,
+                    )
                 };
                 if let Some(sz) = entry.size_bytes {
                     summary.push_str(&format!(" · {}", format_bytes(sz)));
@@ -744,9 +746,7 @@ fn spawn_proton_install(
                         if is_rolling {
                             c_poll.toast(&format!("Updated {name} to {tag_poll}"));
                         } else if target_kind == ProtonTargetKind::Steam {
-                            c_poll.toast(&format!(
-                                "Installed {name}, restart Steam to see it"
-                            ));
+                            c_poll.toast(&format!("Installed {name}, restart Steam to see it"));
                         } else {
                             c_poll.toast(&format!("Installed {name}"));
                         }
@@ -784,7 +784,10 @@ fn build_installed_group(
 ) -> adw::PreferencesGroup {
     let total_bytes: u64 = installed.iter().map(|t| t.size_bytes).sum();
     let desc = if installed.is_empty() {
-        format!("No custom Proton versions installed in {}", target.install_dir.display())
+        format!(
+            "No custom Proton versions installed in {}",
+            target.install_dir.display()
+        )
     } else {
         format!(
             "{} installed custom version{} · {} total on disk",
@@ -809,7 +812,8 @@ fn build_installed_group(
     } else {
         for tool in installed {
             let rolling_src = infer_rolling_source(tool, sources);
-            let rolling_update = rolling_src.and_then(|src| find_rolling_update(tool, src, catalog));
+            let rolling_update =
+                rolling_src.and_then(|src| find_rolling_update(tool, src, catalog));
 
             let mut sub_parts = Vec::new();
             if let Some(ver) = tool.effective_version_tag()
@@ -881,7 +885,8 @@ fn build_installed_group(
 
             // 1-click in-place Update button for rolling Latest slots when newer release exists
             if let (Some(src), Some(upd)) = (rolling_src, rolling_update) {
-                let upd_btn = make_icon_label_button("software-update-available-symbolic", "Update");
+                let upd_btn =
+                    make_icon_label_button("software-update-available-symbolic", "Update");
                 upd_btn.add_css_class("suggested-action");
                 upd_btn.set_valign(gtk::Align::Center);
                 upd_btn.set_tooltip_text(Some(&format!(
@@ -916,7 +921,12 @@ fn build_installed_group(
             }
 
             // Migrate games button (when >= 1 game uses this tool)
-            if !used_games.is_empty() && matches!(target.kind, ProtonTargetKind::Steam | ProtonTargetKind::Heroic) {
+            if !used_games.is_empty()
+                && matches!(
+                    target.kind,
+                    ProtonTargetKind::Steam | ProtonTargetKind::Heroic
+                )
+            {
                 let migrate_btn = gtk::Button::builder()
                     .label("Migrate…")
                     .tooltip_text("Reassign all games using this Proton version to another build")
@@ -1058,7 +1068,11 @@ fn build_installed_group(
             );
             if !used.is_empty() {
                 let pill = make_pill(
-                    &format!("{} game{}", used.len(), if used.len() == 1 { "" } else { "s" }),
+                    &format!(
+                        "{} game{}",
+                        used.len(),
+                        if used.len() == 1 { "" } else { "s" }
+                    ),
                     Some("gamerun-pill-accent"),
                 );
                 let tip: Vec<&str> = used.iter().map(|(_, n)| n.as_str()).collect();
@@ -1167,7 +1181,11 @@ fn build_settings_group(
     for src in &sources {
         let srow = adw::ActionRow::builder()
             .title(esc(&src.name))
-            .subtitle(esc(&format!("{} · {}", src.api_kind.display_name(), src.repo)))
+            .subtitle(esc(&format!(
+                "{} · {}",
+                src.api_kind.display_name(),
+                src.repo
+            )))
             .build();
         if src.is_builtin {
             srow.add_suffix(&make_pill("Built-in", None));
@@ -1329,7 +1347,7 @@ fn build_heroic_game_proton_section(
     enum HeroicChoice {
         Default,
         KeepCurrent,
-        Installed(InstalledProtonTool),
+        Installed(Box<InstalledProtonTool>),
     }
 
     let mut choices: Vec<HeroicChoice> = vec![HeroicChoice::Default];
@@ -1345,7 +1363,7 @@ fn build_heroic_game_proton_section(
             selected_idx = choices.len();
             matched_installed = true;
         }
-        choices.push(HeroicChoice::Installed(tool.clone()));
+        choices.push(HeroicChoice::Installed(Box::new(tool.clone())));
         labels.push(tool.display_name.clone());
     }
 
@@ -1405,9 +1423,8 @@ fn build_heroic_game_proton_section(
                 return;
             };
             let res = match choice {
-                HeroicChoice::Default => {
-                    clear_game_runner(&hdir, &app).map(|()| "Reset game to Heroic default runner".to_string())
-                }
+                HeroicChoice::Default => clear_game_runner(&hdir, &app)
+                    .map(|()| "Reset game to Heroic default runner".to_string()),
                 HeroicChoice::KeepCurrent => return,
                 HeroicChoice::Installed(tool) => {
                     let display = format!("Proton - {}", tool.display_name);
@@ -1508,7 +1525,7 @@ fn show_migrate_games_dialog(
     enum MigrateTarget {
         Default,
         SteamTool(String),
-        HeroicTool(InstalledProtonTool),
+        HeroicTool(Box<InstalledProtonTool>),
     }
 
     let mut targets: Vec<MigrateTarget> = vec![MigrateTarget::Default];
@@ -1519,7 +1536,9 @@ fn show_migrate_games_dialog(
     }];
 
     for tool in all_installed {
-        if tool.internal_name.eq_ignore_ascii_case(source_internal_name)
+        if tool
+            .internal_name
+            .eq_ignore_ascii_case(source_internal_name)
             || tool.dir_name.eq_ignore_ascii_case(source_dir_name)
         {
             continue;
@@ -1530,7 +1549,7 @@ fn show_migrate_games_dialog(
                 labels.push(tool.display_name.clone());
             }
             ProtonTargetKind::Heroic => {
-                targets.push(MigrateTarget::HeroicTool(tool.clone()));
+                targets.push(MigrateTarget::HeroicTool(Box::new(tool.clone())));
                 labels.push(tool.display_name.clone());
             }
             ProtonTargetKind::Custom => {}
@@ -1609,10 +1628,7 @@ fn show_migrate_games_dialog(
                     .collect();
                 match apply_compat_tool_mappings(steam_r, &updates, &backups_dir()) {
                     Ok(res) => {
-                        c.toast(&format!(
-                            "Migrated {} Steam game(s)",
-                            res.patched_count
-                        ));
+                        c.toast(&format!("Migrated {} Steam game(s)", res.patched_count));
                         c.rebuild_current_view();
                     }
                     Err(err) => c.toast(&format!("{err}")),
@@ -1707,8 +1723,12 @@ fn show_add_custom_source_dialog(ctrl: &Rc<AppController>) {
         .build();
 
     let api_labels = vec![
-        ProtonSourceApiKind::GithubReleases.display_name().to_string(),
-        ProtonSourceApiKind::GiteaReleases.display_name().to_string(),
+        ProtonSourceApiKind::GithubReleases
+            .display_name()
+            .to_string(),
+        ProtonSourceApiKind::GiteaReleases
+            .display_name()
+            .to_string(),
     ];
     let api_row = build_clean_combo_row("API Type", None, &api_labels, 0);
 

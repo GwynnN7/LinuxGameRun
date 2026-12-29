@@ -221,7 +221,10 @@ pub fn list_official_steam_proton_tools(steam_root: &Path) -> Vec<OfficialSteamP
                 continue;
             };
             let lower = name.to_ascii_lowercase();
-            if lower.contains("battleye") || lower.contains("easyanticheat") || lower.contains("next") {
+            if lower.contains("battleye")
+                || lower.contains("easyanticheat")
+                || lower.contains("next")
+            {
                 continue;
             }
             let Some(internal_name) = known_official_proton_internal_name(app_id, name) else {

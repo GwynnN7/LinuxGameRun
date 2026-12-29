@@ -86,17 +86,14 @@ pub fn refresh_catalog(
     let agent = build_agent(25);
     let mut warnings = Vec::new();
 
-    let mut fetch_into = |label: &str,
-                          repo: &str,
-                          cap: usize,
-                          prefer_asi: bool,
-                          target: &mut Vec<ReleaseEntry>| {
-        match fetch_repo_releases(&agent, repo, cap, prefer_asi) {
-            Ok(entries) => OptiScalerCatalog::replace_capped(target, entries, cap),
-            Err(err) => warnings.push(format!("{label} ({repo}): {err}")),
-        }
-        thread::sleep(STAGGER_DELAY);
-    };
+    let mut fetch_into =
+        |label: &str, repo: &str, cap: usize, prefer_asi: bool, target: &mut Vec<ReleaseEntry>| {
+            match fetch_repo_releases(&agent, repo, cap, prefer_asi) {
+                Ok(entries) => OptiScalerCatalog::replace_capped(target, entries, cap),
+                Err(err) => warnings.push(format!("{label} ({repo}): {err}")),
+            }
+            thread::sleep(STAGGER_DELAY);
+        };
 
     fetch_into(
         "Stable",
@@ -254,15 +251,13 @@ fn pick_best_asset_url(assets: &[GhAsset], allow_raw_asi_dll: bool) -> Option<St
         })
     };
 
-    find_ext(".7z")
-        .or_else(|| find_ext(".zip"))
-        .or_else(|| {
-            if allow_raw_asi_dll {
-                find_ext(".asi").or_else(|| find_ext(".dll"))
-            } else {
-                find_ext(".dll")
-            }
-        })
+    find_ext(".7z").or_else(|| find_ext(".zip")).or_else(|| {
+        if allow_raw_asi_dll {
+            find_ext(".asi").or_else(|| find_ext(".dll"))
+        } else {
+            find_ext(".dll")
+        }
+    })
 }
 
 /// Downloads and extracts a specific OptiScaler channel/version into the local cache.
@@ -302,7 +297,9 @@ pub fn download_optiscaler_release(
             ))
         })?;
     let url = entry.download_url.as_deref().ok_or_else(|| {
-        GamerunError::OptiScaler(format!("Release '{tag}' has no downloadable archive asset."))
+        GamerunError::OptiScaler(format!(
+            "Release '{tag}' has no downloadable archive asset."
+        ))
     })?;
 
     download_and_extract_to_dir(url, &dest)?;
@@ -338,7 +335,7 @@ pub fn prune_cached_dirs(parent_dir: &Path, keep_tag: &str, keep: usize) {
         others.push((mtime, path));
     }
     // Newest first; keep at most `keep - 1` besides `keep_tag`.
-    others.sort_by(|a, b| b.0.cmp(&a.0));
+    others.sort_by_key(|a| std::cmp::Reverse(a.0));
     let extra_to_keep = keep.saturating_sub(1);
     for (_, old_path) in others.into_iter().skip(extra_to_keep) {
         let _ = fs::remove_dir_all(old_path);
@@ -476,61 +473,62 @@ pub fn ensure_resolved_components_cached(
         )?;
     }
 
-    if resolved.should_install_fakenvapi() {
-        if let Err(err) = download_component_release(
+    if resolved.should_install_fakenvapi()
+        && let Err(err) = download_component_release(
             data_root,
             &catalog,
             ComponentKind::Fakenvapi,
             &resolved.fakenvapi_version,
-        ) {
-            warnings.push(format!("Fakenvapi download warning: {err}"));
-        }
+        )
+    {
+        warnings.push(format!("Fakenvapi download warning: {err}"));
     }
 
-    if resolved.uses_optipatcher() {
-        if let Err(err) = download_component_release(
+    if resolved.uses_optipatcher()
+        && let Err(err) = download_component_release(
             data_root,
             &catalog,
             ComponentKind::OptiPatcher,
             &resolved.optipatcher,
-        ) {
-            warnings.push(format!("OptiPatcher download warning: {err}"));
-        }
+        )
+    {
+        warnings.push(format!("OptiPatcher download warning: {err}"));
     }
 
-    if resolved.uses_optiscaler() && resolved.frame_gen.requires_nukem_fg() {
-        if let Err(err) =
+    if resolved.uses_optiscaler()
+        && resolved.frame_gen.requires_nukem_fg()
+        && let Err(err) =
             download_component_release(data_root, &catalog, ComponentKind::NukemFg, "latest")
-        {
-            warnings.push(format!("Nukem FG download warning: {err}"));
-        }
+    {
+        warnings.push(format!("Nukem FG download warning: {err}"));
     }
 
-    if resolved.uses_optiscaler() && resolved.frame_gen.requires_streamline() {
-        if let Err(err) = download_component_release(
+    if resolved.uses_optiscaler()
+        && resolved.frame_gen.requires_streamline()
+        && let Err(err) = download_component_release(
             data_root,
             &catalog,
             ComponentKind::Streamline,
             &resolved.frame_gen.streamline_version,
-        ) {
-            warnings.push(format!("Streamline download warning: {err}"));
-        }
+        )
+    {
+        warnings.push(format!("Streamline download warning: {err}"));
     }
 
-    if resolved.uses_optiscaler() && resolved.frame_gen.requires_xefg_unlock() {
-        if let Err(err) =
+    if resolved.uses_optiscaler()
+        && resolved.frame_gen.requires_xefg_unlock()
+        && let Err(err) =
             download_component_release(data_root, &catalog, ComponentKind::XeFgUnlock, "latest")
-        {
-            warnings.push(format!("XeFGUnlock download warning: {err}"));
-        }
+    {
+        warnings.push(format!("XeFGUnlock download warning: {err}"));
     }
 
-    if resolved.uses_optiscaler() && resolved.frame_gen.requires_dlss_enabler() {
-        if let Err(err) =
+    if resolved.uses_optiscaler()
+        && resolved.frame_gen.requires_dlss_enabler()
+        && let Err(err) =
             download_component_release(data_root, &catalog, ComponentKind::DlssEnabler, "latest")
-        {
-            warnings.push(format!("DLSS Enabler download warning: {err}"));
-        }
+    {
+        warnings.push(format!("DLSS Enabler download warning: {err}"));
     }
 
     Ok((catalog, warnings))

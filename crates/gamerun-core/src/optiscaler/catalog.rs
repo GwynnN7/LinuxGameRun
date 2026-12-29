@@ -157,7 +157,11 @@ impl OptiScalerCatalog {
 
     /// Replaces `nightly` with the newest releases capped to `max`
     /// so nightly builds don't accumulate endlessly in the catalog.
-    pub fn replace_capped(existing: &mut Vec<ReleaseEntry>, fetched: Vec<ReleaseEntry>, max: usize) {
+    pub fn replace_capped(
+        existing: &mut Vec<ReleaseEntry>,
+        fetched: Vec<ReleaseEntry>,
+        max: usize,
+    ) {
         if fetched.is_empty() {
             existing.truncate(max);
             return;
@@ -173,10 +177,7 @@ impl OptiScalerCatalog {
         }
         let mut merged = fetched;
         for old in existing.drain(..) {
-            if !merged
-                .iter()
-                .any(|e| e.tag.eq_ignore_ascii_case(&old.tag))
-            {
+            if !merged.iter().any(|e| e.tag.eq_ignore_ascii_case(&old.tag)) {
                 merged.push(old);
             }
         }
@@ -199,10 +200,10 @@ impl OptiScalerCatalog {
             return Some(trimmed.to_string());
         }
         // Prefer latest catalog tag if cached locally, else newest downloaded tag, else catalog latest.
-        if let Some(latest) = self.latest_optiscaler_tag(channel) {
-            if optiscaler_build_dir(data_root, channel, latest).is_dir() {
-                return Some(latest.to_string());
-            }
+        if let Some(latest) = self.latest_optiscaler_tag(channel)
+            && optiscaler_build_dir(data_root, channel, latest).is_dir()
+        {
+            return Some(latest.to_string());
         }
         let downloaded = list_downloaded_optiscaler_tags(data_root, channel);
         if let Some(first_local) = downloaded.into_iter().next() {
@@ -224,10 +225,10 @@ impl OptiScalerCatalog {
         if !trimmed.eq_ignore_ascii_case("latest") {
             return Some(trimmed.to_string());
         }
-        if let Some(latest) = self.latest_fsr4_tag(variant) {
-            if fsr4_cache_dir(data_root, variant, latest).is_dir() {
-                return Some(latest.to_string());
-            }
+        if let Some(latest) = self.latest_fsr4_tag(variant)
+            && fsr4_cache_dir(data_root, variant, latest).is_dir()
+        {
+            return Some(latest.to_string());
         }
         let downloaded = list_downloaded_fsr4_tags(data_root, variant);
         if let Some(first_local) = downloaded.into_iter().next() {
@@ -249,10 +250,10 @@ impl OptiScalerCatalog {
         if !trimmed.eq_ignore_ascii_case("latest") {
             return Some(trimmed.to_string());
         }
-        if let Some(latest) = self.latest_component_tag(component) {
-            if component_cache_dir(data_root, component, latest).is_dir() {
-                return Some(latest.to_string());
-            }
+        if let Some(latest) = self.latest_component_tag(component)
+            && component_cache_dir(data_root, component, latest).is_dir()
+        {
+            return Some(latest.to_string());
         }
         let downloaded = list_downloaded_component_tags(data_root, component);
         if let Some(first_local) = downloaded.into_iter().next() {
@@ -313,11 +314,7 @@ pub fn sanitize_tag_segment(tag: &str) -> String {
     }
 }
 
-pub fn optiscaler_build_dir(
-    data_root: &Path,
-    channel: OptiScalerChannel,
-    tag: &str,
-) -> PathBuf {
+pub fn optiscaler_build_dir(data_root: &Path, channel: OptiScalerChannel, tag: &str) -> PathBuf {
     if let Some(custom_name) = tag.strip_prefix("custom:") {
         return data_root
             .join("builds")
@@ -429,11 +426,7 @@ pub fn import_custom_optiscaler_dir(
 }
 
 /// Imports a user-supplied local `.dll` file (or folder of DLLs) as a `custom:<name>` FSR4 override.
-pub fn import_custom_fsr4_path(
-    data_root: &Path,
-    name: &str,
-    source_path: &Path,
-) -> Result<String> {
+pub fn import_custom_fsr4_path(data_root: &Path, name: &str, source_path: &Path) -> Result<String> {
     let clean = sanitize_tag_segment(name);
     let tag = format!("custom:{clean}");
     let dest = fsr4_cache_dir(data_root, Fsr4Variant::Int8, &tag);

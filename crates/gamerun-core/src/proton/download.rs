@@ -262,11 +262,7 @@ fn pick_standard_archive_asset(
     let matches_arch = |name: &str| {
         let lower = name.to_ascii_lowercase();
         let is_arm_asset = lower.contains("aarch64") || lower.contains("arm64");
-        if aarch64 {
-            is_arm_asset
-        } else {
-            !is_arm_asset
-        }
+        if aarch64 { is_arm_asset } else { !is_arm_asset }
     };
 
     let find_ext = |ext: &str| {
@@ -678,10 +674,11 @@ where
         if n == 0 {
             break;
         }
-        out.write_all(&buf[..n]).map_err(|source| GamerunError::Io {
-            path: dest_file.to_path_buf(),
-            source,
-        })?;
+        out.write_all(&buf[..n])
+            .map_err(|source| GamerunError::Io {
+                path: dest_file.to_path_buf(),
+                source,
+            })?;
         downloaded = downloaded.saturating_add(n as u64);
 
         if last_emit.elapsed() >= Duration::from_millis(120) {
@@ -786,8 +783,9 @@ pub fn extract_tar_archive_safely(
         .map(ToOwned::to_owned)
         .unwrap_or(detected_name);
 
-    let safe_final_name = safe_single_segment(&final_name)
-        .ok_or_else(|| GamerunError::Proton(format!("Invalid target directory name '{final_name}'")))?;
+    let safe_final_name = safe_single_segment(&final_name).ok_or_else(|| {
+        GamerunError::Proton(format!("Invalid target directory name '{final_name}'"))
+    })?;
     let final_dest = dest_parent.join(safe_final_name);
 
     if final_dest.exists() {
@@ -858,7 +856,10 @@ fn extract_tar_stream<R: Read>(
                 })?;
                 if let Some(m) = mode {
                     // Keep owner rwx so subsequent files can be extracted inside.
-                    let _ = fs::set_permissions(&target, fs::Permissions::from_mode((m & 0o7777) | 0o700));
+                    let _ = fs::set_permissions(
+                        &target,
+                        fs::Permissions::from_mode((m & 0o7777) | 0o700),
+                    );
                 }
             }
             EntryType::Regular | EntryType::Continuous => {

@@ -323,7 +323,15 @@ fn sync_optiscaler_on_launch(
         return;
     };
 
-    match sync_game(&data_root, &state_root, &catalog, game_key, &target, opti, false) {
+    match sync_game(
+        &data_root,
+        &state_root,
+        &catalog,
+        game_key,
+        &target,
+        opti,
+        false,
+    ) {
         Ok(SyncOutcome::UpToDate) => {}
         Ok(SyncOutcome::Synced {
             files_written,

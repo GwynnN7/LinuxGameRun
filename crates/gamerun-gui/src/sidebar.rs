@@ -4,8 +4,8 @@ use gamerun_core::launchers::LauncherKind;
 use gamerun_core::optiscaler::catalog::format_fsr4_display_label;
 use gamerun_core::optiscaler::install::load_manifest;
 use gamerun_core::optiscaler::optiscaler_state_root;
-use gtk::{gdk_pixbuf, pango};
 use gtk::prelude::*;
+use gtk::{gdk_pixbuf, pango};
 use gtk4 as gtk;
 use libadwaita as adw;
 
@@ -431,49 +431,47 @@ pub fn rebuild_games_list(ctrl: &Rc<AppController>) {
         outer.set_margin_end(6);
 
         // Fixed 60x34 HiDPI cover-cropped thumbnail (guarantees every row aligns identically)
-        let thumb_widget: gtk::Widget = if let Some(art_path) = game
-            .cover_art_path
-            .as_ref()
-            .filter(|p| p.is_file())
-        {
-            let pixbuf = {
-                let mut st = ctrl.state.borrow_mut();
-                if let Some(pb) = st.cover_pixbufs.get(art_path) {
-                    Some(pb.clone())
-                } else if let Some(pb) = load_cover_cropped_pixbuf(art_path, THUMB_W * 2, THUMB_H * 2)
-                {
-                    st.cover_pixbufs.insert(art_path.clone(), pb.clone());
-                    Some(pb)
+        let thumb_widget: gtk::Widget =
+            if let Some(art_path) = game.cover_art_path.as_ref().filter(|p| p.is_file()) {
+                let pixbuf = {
+                    let mut st = ctrl.state.borrow_mut();
+                    if let Some(pb) = st.cover_pixbufs.get(art_path) {
+                        Some(pb.clone())
+                    } else if let Some(pb) =
+                        load_cover_cropped_pixbuf(art_path, THUMB_W * 2, THUMB_H * 2)
+                    {
+                        st.cover_pixbufs.insert(art_path.clone(), pb.clone());
+                        Some(pb)
+                    } else {
+                        None
+                    }
+                };
+                if let Some(pb) = pixbuf {
+                    let da = gtk::DrawingArea::new();
+                    da.set_content_width(THUMB_W);
+                    da.set_content_height(THUMB_H);
+                    da.set_halign(gtk::Align::Center);
+                    da.set_valign(gtk::Align::Center);
+                    da.set_hexpand(false);
+                    da.set_vexpand(false);
+                    da.set_overflow(gtk::Overflow::Hidden);
+                    da.add_css_class("gamerun-sidebar-thumb");
+                    let pb_w = pb.width().max(1) as f64;
+                    let pb_h = pb.height().max(1) as f64;
+                    da.set_draw_func(move |_, cr, w, h| {
+                        cr.save().ok();
+                        cr.scale(w as f64 / pb_w, h as f64 / pb_h);
+                        cr.set_source_pixbuf(&pb, 0.0, 0.0);
+                        let _ = cr.paint();
+                        cr.restore().ok();
+                    });
+                    da.upcast()
                 } else {
-                    None
+                    make_sidebar_thumb_fallback(THUMB_W, THUMB_H)
                 }
-            };
-            if let Some(pb) = pixbuf {
-                let da = gtk::DrawingArea::new();
-                da.set_content_width(THUMB_W);
-                da.set_content_height(THUMB_H);
-                da.set_halign(gtk::Align::Center);
-                da.set_valign(gtk::Align::Center);
-                da.set_hexpand(false);
-                da.set_vexpand(false);
-                da.set_overflow(gtk::Overflow::Hidden);
-                da.add_css_class("gamerun-sidebar-thumb");
-                let pb_w = pb.width().max(1) as f64;
-                let pb_h = pb.height().max(1) as f64;
-                da.set_draw_func(move |_, cr, w, h| {
-                    cr.save().ok();
-                    cr.scale(w as f64 / pb_w, h as f64 / pb_h);
-                    cr.set_source_pixbuf(&pb, 0.0, 0.0);
-                    let _ = cr.paint();
-                    cr.restore().ok();
-                });
-                da.upcast()
             } else {
                 make_sidebar_thumb_fallback(THUMB_W, THUMB_H)
-            }
-        } else {
-            make_sidebar_thumb_fallback(THUMB_W, THUMB_H)
-        };
+            };
         outer.append(&thumb_widget);
 
         let text_col = gtk::Box::new(gtk::Orientation::Vertical, 3);

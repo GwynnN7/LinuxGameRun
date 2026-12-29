@@ -32,12 +32,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         let ordered_ids = st.config.ordered_preset_ids();
         let list: Vec<(String, String)> = ordered_ids
             .into_iter()
-            .filter_map(|id| {
-                st.config
-                    .presets
-                    .get(&id)
-                    .map(|p| (id, p.name.clone()))
-            })
+            .filter_map(|id| st.config.presets.get(&id).map(|p| (id, p.name.clone())))
             .collect();
         let sel_id = st
             .selected_preset_id
@@ -438,12 +433,8 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         let clabels = choice_display_labels(&opt.choices);
                         let cur = effective.as_choice().unwrap_or("");
                         let sel = cids.iter().position(|id| id == cur).unwrap_or(0);
-                        let row = build_clean_combo_row(
-                            &opt.name,
-                            Some(&subtitle),
-                            &clabels,
-                            sel as u32,
-                        );
+                        let row =
+                            build_clean_combo_row(&opt.name, Some(&subtitle), &clabels, sel as u32);
 
                         let c = ctrl.clone();
                         let id = pid.clone();

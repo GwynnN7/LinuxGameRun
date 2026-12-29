@@ -215,8 +215,7 @@ pub fn scan_game_capabilities(game_dir: &Path, install_dir: Option<&Path>) -> Ga
     caps.has_streamline = non_opti_names
         .iter()
         .any(|n| n.starts_with("sl.") || n.contains("streamline"));
-    caps.has_xefg_deps =
-        all_names.contains("libxess_fg.dll") && all_names.contains("libxell.dll");
+    caps.has_xefg_deps = all_names.contains("libxess_fg.dll") && all_names.contains("libxell.dll");
     caps.has_fsrfg_deps = non_opti_names.contains("amd_fidelityfx_dx12.dll")
         || (non_opti_names.contains("amd_fidelityfx_loader_dx12.dll")
             && non_opti_names.contains("amd_fidelityfx_framegeneration_dx12.dll"));

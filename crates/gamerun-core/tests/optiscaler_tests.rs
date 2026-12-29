@@ -2,9 +2,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use gamerun_core::config::{Config, GameConfig};
-use gamerun_core::optiscaler::catalog::{
-    OptiScalerCatalog, fsr4_cache_dir, optiscaler_build_dir,
-};
+use gamerun_core::optiscaler::catalog::{OptiScalerCatalog, fsr4_cache_dir, optiscaler_build_dir};
 use gamerun_core::optiscaler::detect::{detect_anticheat, detect_exe_dir};
 use gamerun_core::optiscaler::ini::{
     IniDocument, build_managed_ini_patches, format_vk_label, probe_ini_schema,
@@ -15,8 +13,8 @@ use gamerun_core::optiscaler::install::{
 use gamerun_core::optiscaler::{
     FakenvapiMode, FrameGenConfig, FrameGenMultiplier, FrameGenOutput, FrameGenOverride,
     FrameGenRoute, Fsr4Variant, NvngxReplacement, OptiScalerChannel, OptiScalerGameConfig,
-    OutputUpscaler, ResolvedOptiScalerConfig, ShortcutKeysOverride, SpoofingMode,
-    UpscalingQuality, merge_winedlloverrides,
+    OutputUpscaler, ResolvedOptiScalerConfig, ShortcutKeysOverride, SpoofingMode, UpscalingQuality,
+    merge_winedlloverrides,
 };
 use gamerun_core::resolve::{ResolveRequest, RuntimeContext, resolve_command};
 use tempfile::tempdir;
@@ -108,7 +106,11 @@ fn exe_detection_and_anticheat_scan() {
     let win64 = root.join("GameProj/Binaries/Win64");
     fs::create_dir_all(&win64).unwrap();
     fs::write(win64.join("CrashReportClient.exe"), vec![0u8; 1024]).unwrap();
-    fs::write(win64.join("CyberGame-Win64-Shipping.exe"), vec![0u8; 6 * 1024 * 1024]).unwrap();
+    fs::write(
+        win64.join("CyberGame-Win64-Shipping.exe"),
+        vec![0u8; 6 * 1024 * 1024],
+    )
+    .unwrap();
     fs::write(win64.join("nvngx_dlss.dll"), b"dll").unwrap();
 
     let detected = detect_exe_dir(root, "Cyber Game").expect("detect exe dir");
@@ -156,10 +158,12 @@ FGShortcutKey=auto
     assert!(schema.uses_ffx_upscaler_names);
     assert!(schema.supports_nvngx_replacement);
 
-    let mut global = gamerun_core::optiscaler::OptiScalerGlobalConfig::default();
-    global.output_upscaler = OutputUpscaler::Fsr4;
-    global.upscaling_quality = UpscalingQuality::Balanced;
-    global.spoofing = SpoofingMode::False;
+    let mut global = gamerun_core::optiscaler::OptiScalerGlobalConfig {
+        output_upscaler: OutputUpscaler::Fsr4,
+        upscaling_quality: UpscalingQuality::Balanced,
+        spoofing: SpoofingMode::False,
+        ..Default::default()
+    };
     global.frame_gen.output = FrameGenOutput::XeFg;
     global.frame_gen.multiplier = FrameGenMultiplier::X2;
     global.frame_gen.route = FrameGenRoute::DlssGStreamline;
@@ -186,8 +190,14 @@ FGShortcutKey=auto
     assert_eq!(doc.get("FrameGen", "FGInput"), Some("dlssg"));
     assert_eq!(doc.get("FrameGen", "FGOutput"), Some("xefg"));
     assert_eq!(doc.get("XeFG", "InterpolationCount"), Some("1"));
-    assert_eq!(doc.get("UpscaleRatio", "UpscaleRatioOverrideEnabled"), Some("true"));
-    assert_eq!(doc.get("UpscaleRatio", "UpscaleRatioOverrideValue"), Some("1.7"));
+    assert_eq!(
+        doc.get("UpscaleRatio", "UpscaleRatioOverrideEnabled"),
+        Some("true")
+    );
+    assert_eq!(
+        doc.get("UpscaleRatio", "UpscaleRatioOverrideValue"),
+        Some("1.7")
+    );
     assert_eq!(doc.get("Spoofing", "Dxgi"), Some("false"));
     assert_eq!(doc.get("Menu", "ShortcutKey"), Some("0x24"));
     assert_eq!(doc.get("Menu", "FGShortcutKey"), Some("-1"));
@@ -212,7 +222,11 @@ fn full_install_casing_fix_reshade_preserve_update_and_clean_uninstall() {
     // Populate a cached OptiScaler 0.9.5 build with lowercase `D3D12_Optiscaler`.
     let build_dir = optiscaler_build_dir(&data_root, OptiScalerChannel::Stable, "0.9.5");
     fs::create_dir_all(build_dir.join("D3D12_Optiscaler")).unwrap();
-    fs::write(build_dir.join("OptiScaler.dll"), b"MZ...OptiScaler 0.9.5...").unwrap();
+    fs::write(
+        build_dir.join("OptiScaler.dll"),
+        b"MZ...OptiScaler 0.9.5...",
+    )
+    .unwrap();
     fs::write(
         build_dir.join("D3D12_Optiscaler/D3D12Core.dll"),
         b"AGILITY_SDK",
@@ -230,10 +244,12 @@ fn full_install_casing_fix_reshade_preserve_update_and_clean_uninstall() {
     fs::write(fsr_dir.join("amdxcffx64.dll"), b"NEW_FSR_4_1_2_INT8").unwrap();
 
     let catalog = OptiScalerCatalog::default();
-    let mut global = gamerun_core::optiscaler::OptiScalerGlobalConfig::default();
-    global.version = "0.9.5".to_string();
-    global.fsr4_version = "FSR_4.1.2".to_string();
-    global.output_upscaler = OutputUpscaler::Fsr4;
+    let mut global = gamerun_core::optiscaler::OptiScalerGlobalConfig {
+        version: "0.9.5".to_string(),
+        fsr4_version: "FSR_4.1.2".to_string(),
+        output_upscaler: OutputUpscaler::Fsr4,
+        ..Default::default()
+    };
     global.shortcuts.menu = "0x24".to_string();
 
     let resolved = ResolvedOptiScalerConfig::resolve(
@@ -336,10 +352,12 @@ fn fsr4_swap_only_mode_skips_optiscaler_and_restores_cleanly() {
     fs::create_dir_all(&fsr_dir).unwrap();
     fs::write(fsr_dir.join("amdxcffx64.dll"), b"FP8_FSR_4_1_2").unwrap();
 
-    let mut global = gamerun_core::optiscaler::OptiScalerGlobalConfig::default();
-    global.version = "none".to_string();
-    global.fsr4_variant = Fsr4Variant::Fp8;
-    global.fsr4_version = "4.1.2".to_string();
+    let global = gamerun_core::optiscaler::OptiScalerGlobalConfig {
+        version: "none".to_string(),
+        fsr4_variant: Fsr4Variant::Fp8,
+        fsr4_version: "4.1.2".to_string(),
+        ..Default::default()
+    };
 
     let resolved = ResolvedOptiScalerConfig::resolve(
         &global,
@@ -396,12 +414,14 @@ fn catalog_caps_all_channels_and_prunes_older_entries() {
             .collect()
     };
 
-    let mut catalog = OptiScalerCatalog::default();
-    catalog.stable = make_many("0.9", 25);
-    catalog.beta = make_many("beta", 25);
-    catalog.nightly = make_many("nightly", 25);
-    catalog.fsr4_int8 = make_many("FSR_4.1", 25);
-    catalog.fakenvapi = make_many("fake", 25);
+    let catalog = OptiScalerCatalog {
+        stable: make_many("0.9", 25),
+        beta: make_many("beta", 25),
+        nightly: make_many("nightly", 25),
+        fsr4_int8: make_many("FSR_4.1", 25),
+        fakenvapi: make_many("fake", 25),
+        ..Default::default()
+    };
     catalog.save(data_root).unwrap();
 
     // load() enforces caps across all categories even for pre-existing catalog.json files.

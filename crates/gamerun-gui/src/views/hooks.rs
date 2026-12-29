@@ -302,7 +302,9 @@ fn show_delete_hook_alert(ctrl: &Rc<AppController>, hook_id: &str, hook_name: &s
             refs.presets, refs.games, refs.session_rules
         )
     } else {
-        format!("Delete hook \"{hook_name}\" ({hook_id})? No presets, games, or session rules reference it.")
+        format!(
+            "Delete hook \"{hook_name}\" ({hook_id})? No presets, games, or session rules reference it."
+        )
     };
 
     let alert = adw::AlertDialog::builder()
@@ -468,10 +470,7 @@ fn build_hook_editor_page(
         .title("Display Name")
         .text(&snap.name)
         .build();
-    let id_row = adw::EntryRow::builder()
-        .title("ID")
-        .text(&snap.id)
-        .build();
+    let id_row = adw::EntryRow::builder().title("ID").text(&snap.id).build();
 
     let suppress_id_mark = Rc::new(Cell::new(false));
     {
@@ -523,9 +522,7 @@ fn build_hook_editor_page(
     page.add(&meta_group);
 
     // 2. CLI Flag
-    let beh_group = adw::PreferencesGroup::builder()
-        .title("CLI")
-        .build();
+    let beh_group = adw::PreferencesGroup::builder().title("CLI").build();
 
     let flag_row = adw::EntryRow::builder()
         .title("CLI Flag (optional)")
@@ -544,9 +541,7 @@ fn build_hook_editor_page(
     // 3. Commands
     let cmds_group = adw::PreferencesGroup::builder()
         .title("Shell Commands")
-        .description(
-            "Executed in order. Placeholders supported: {home}, {session}, {game}.",
-        )
+        .description("Executed in order. Placeholders supported: {home}, {session}, {game}.")
         .build();
 
     cmds_group.add(&build_command_list_expander(

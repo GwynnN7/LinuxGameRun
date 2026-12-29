@@ -392,7 +392,11 @@ impl HeroicRunnerRef {
 fn infer_runner_dir_name(bin: &Path, runner_type: &str) -> Option<String> {
     if runner_type.eq_ignore_ascii_case("wine") {
         // `<tool_dir>/bin/wine`
-        bin.parent()?.parent()?.file_name()?.to_str().map(ToOwned::to_owned)
+        bin.parent()?
+            .parent()?
+            .file_name()?
+            .to_str()
+            .map(ToOwned::to_owned)
     } else {
         // `<tool_dir>/proton`
         bin.parent()?.file_name()?.to_str().map(ToOwned::to_owned)
@@ -525,10 +529,11 @@ pub fn clear_game_runner(heroic_config_dir: &Path, app_name: &str) -> Result<()>
         path: path.clone(),
         source,
     })?;
-    let mut root: Value = serde_json::from_str(&text).map_err(|source| GamerunError::JsonParse {
-        path: path.clone(),
-        source,
-    })?;
+    let mut root: Value =
+        serde_json::from_str(&text).map_err(|source| GamerunError::JsonParse {
+            path: path.clone(),
+            source,
+        })?;
 
     if let Some(game_obj) = root.get_mut(app_name).and_then(Value::as_object_mut) {
         game_obj.remove("wineVersion");

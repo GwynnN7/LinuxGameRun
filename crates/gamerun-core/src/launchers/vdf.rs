@@ -409,9 +409,7 @@ pub fn patch_steam_compat_tool_mapping(
 
         let root = parse_vdf(&current)?;
         let mapping_obj = find_steam_compat_tool_mapping_obj(&root).ok_or_else(|| {
-            GamerunError::VdfParse(
-                "Could not locate CompatToolMapping in config.vdf".to_string(),
-            )
+            GamerunError::VdfParse("Could not locate CompatToolMapping in config.vdf".to_string())
         })?;
 
         match maybe_tool {

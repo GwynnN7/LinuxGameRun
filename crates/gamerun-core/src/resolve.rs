@@ -757,8 +757,7 @@ pub fn resolve_command(
     }
 
     // Sort options stably by (priority ASC, definition_index ASC).
-    let mut active_indexed: Vec<(usize, &OptionDef)> =
-        config.options.iter().enumerate().collect();
+    let mut active_indexed: Vec<(usize, &OptionDef)> = config.options.iter().enumerate().collect();
     active_indexed.sort_by_key(|(idx, opt)| (opt.priority, *idx));
 
     // Collect injected_args grouped by target option id (preserving (priority ASC, definition_index ASC)).
@@ -1325,7 +1324,8 @@ pub fn parse_niri_output_hz(json: &str) -> Option<u32> {
 pub fn parse_kscreen_doctor_hz(json: &str) -> Option<u32> {
     let val: serde_json::Value = serde_json::from_str(json).ok()?;
     let outputs = val.get("outputs")?.as_array()?;
-    let is_enabled = |o: &&serde_json::Value| o.get("enabled").and_then(|v| v.as_bool()) == Some(true);
+    let is_enabled =
+        |o: &&serde_json::Value| o.get("enabled").and_then(|v| v.as_bool()) == Some(true);
     let target = outputs
         .iter()
         .find(|o| {
@@ -1391,7 +1391,7 @@ pub fn parse_xrandr_hz(output: &str) -> Option<u32> {
             if !tok.contains('*') {
                 continue;
             }
-            let num_str = tok.trim_end_matches(|c| c == '*' || c == '+');
+            let num_str = tok.trim_end_matches(['*', '+']);
             if let Ok(rate) = num_str.parse::<f64>()
                 && rate.is_finite()
                 && rate > 0.0

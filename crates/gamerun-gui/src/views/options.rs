@@ -2,7 +2,9 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use gamerun_core::config::{ChoiceDef, Config, InjectArgs, OptionDef, OptionKind, Slot, sanitize_slug};
+use gamerun_core::config::{
+    ChoiceDef, Config, InjectArgs, OptionDef, OptionKind, Slot, sanitize_slug,
+};
 use gtk::glib;
 use gtk4 as gtk;
 use libadwaita as adw;
@@ -203,12 +205,8 @@ fn build_category_group(
                 let c = ctrl.clone();
                 let oid = opt.id.clone();
                 up_btn.connect_clicked(move |_| {
-                    if move_option_in_category(
-                        &mut c.state.borrow_mut().config,
-                        category,
-                        &oid,
-                        -1,
-                    ) {
+                    if move_option_in_category(&mut c.state.borrow_mut().config, category, &oid, -1)
+                    {
                         c.mark_dirty();
                         let c2 = c.clone();
                         glib::idle_add_local_once(move || c2.rebuild_current_view());
@@ -636,10 +634,7 @@ fn build_identity_group(
         .title("Display Name")
         .text(&snap.name)
         .build();
-    let id_row = adw::EntryRow::builder()
-        .title("ID")
-        .text(&snap.id)
-        .build();
+    let id_row = adw::EntryRow::builder().title("ID").text(&snap.id).build();
 
     let suppress_id_mark = Rc::new(Cell::new(false));
     {
@@ -1009,13 +1004,8 @@ fn build_game_arg_editor_page(
             page.add(&args_group);
         }
         OptionKind::Choice => {
-            let choices_group = build_choices_group(
-                draft,
-                &snap,
-                OptionCategory::GameArg,
-                &[],
-                trigger_rebuild,
-            );
+            let choices_group =
+                build_choices_group(draft, &snap, OptionCategory::GameArg, &[], trigger_rebuild);
             page.add(&choices_group);
         }
     }
@@ -1031,9 +1021,7 @@ fn build_choices_group(
     trigger_rebuild: Rc<dyn Fn()>,
 ) -> adw::PreferencesGroup {
     let description = match category {
-        OptionCategory::Wrapper => {
-            "Configure each choice."
-        }
+        OptionCategory::Wrapper => "Configure each choice.",
         OptionCategory::Environment => "Configure each choice's environment variables.",
         OptionCategory::GameArg => "Configure each choice's arguments appended after %command%.",
     };
@@ -1181,15 +1169,14 @@ fn build_choices_group(
         exp.add_row(&cflag_row);
 
         if category == OptionCategory::Wrapper {
-            let cslot_row =
-                make_wrapper_choice_slot_combo_row("Slot Override", choice.slot, {
-                    let d = draft.clone();
-                    Rc::new(move |s| {
-                        if let Some(c) = d.borrow_mut().choices.get_mut(idx) {
-                            c.slot = s;
-                        }
-                    })
-                });
+            let cslot_row = make_wrapper_choice_slot_combo_row("Slot Override", choice.slot, {
+                let d = draft.clone();
+                Rc::new(move |s| {
+                    if let Some(c) = d.borrow_mut().choices.get_mut(idx) {
+                        c.slot = s;
+                    }
+                })
+            });
             exp.add_row(&cslot_row);
 
             let args_row = adw::EntryRow::builder()

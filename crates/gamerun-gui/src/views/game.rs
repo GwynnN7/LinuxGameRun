@@ -6,8 +6,7 @@ use adw::prelude::*;
 use gamerun_core::config::{DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME, OptionKind, OverrideValue};
 use gamerun_core::launchers::LauncherKind;
 use gamerun_core::resolve::{
-    ResolutionSource, ResolveRequest, ResolvedHook, ResolvedOption, RuntimeContext,
-    resolve_command,
+    ResolutionSource, ResolveRequest, ResolvedHook, ResolvedOption, RuntimeContext, resolve_command,
 };
 use gtk::glib;
 use gtk4 as gtk;

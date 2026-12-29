@@ -411,7 +411,10 @@ fn resolution_cascade_and_session_rules() {
     let cfg = Config::from_toml_str(SPEC_SCHEMA_TOML, Path::new("config.toml")).unwrap();
     let mut env_map = BTreeMap::new();
     env_map.insert("SteamAppId".to_string(), "123456".to_string());
-    env_map.insert("GAMESCOPE_WAYLAND_DISPLAY".to_string(), "gamescope-0".to_string());
+    env_map.insert(
+        "GAMESCOPE_WAYLAND_DISPLAY".to_string(),
+        "gamescope-0".to_string(),
+    );
     let ctx = RuntimeContext::with_env_and_hz_provider(env_map, || Some(120));
 
     // 1. In steamos, session rules force example-wrapper=false (preset had true).
@@ -590,7 +593,10 @@ fn session_and_launcher_auto_detection() {
     let mut steamos_env = BTreeMap::new();
     steamos_env.insert("XDG_CURRENT_DESKTOP".to_string(), "gamescope".to_string());
     let steamos_ctx = RuntimeContext::with_env_and_hz_provider(steamos_env, || None);
-    assert_eq!(detect_session(None, &steamos_ctx).as_deref(), Some("steamos"));
+    assert_eq!(
+        detect_session(None, &steamos_ctx).as_deref(),
+        Some("steamos")
+    );
 
     // SteamAppId is "0", so fallback to SteamGameId
     assert_eq!(
@@ -1150,8 +1156,11 @@ fn hooks_catalog_per_preset_toggles_and_session_filter() {
 
     // Disable caelestia on SteamOS via session rules
     let mut steamos_rule = SessionRule::default();
-    steamos_rule.force_hooks.insert("caelestia".to_string(), false);
-    cfg.session_rules.insert("steamos".to_string(), steamos_rule);
+    steamos_rule
+        .force_hooks
+        .insert("caelestia".to_string(), false);
+    cfg.session_rules
+        .insert("steamos".to_string(), steamos_rule);
 
     // Default preset enables both hooks
     let default_preset = cfg.presets.get_mut(DEFAULT_PRESET_ID).unwrap();
@@ -1210,7 +1219,10 @@ fn hooks_catalog_per_preset_toggles_and_session_filter() {
         &ctx,
     );
     assert!(res_steamos.hooks.enabled);
-    assert_eq!(res_steamos.hooks.on_start, vec!["lact-start steamos steam:123"]);
+    assert_eq!(
+        res_steamos.hooks.on_start,
+        vec!["lact-start steamos steam:123"]
+    );
     assert_eq!(res_steamos.hooks.on_end, vec!["lact-end /home/tester"]);
 
     // 3. Tools preset has no hooks enabled -> empty on any session
@@ -1365,9 +1377,16 @@ fn hook_game_overrides_cli_flags_and_cleanup() {
 
     assert!(cfg.rename_hook_id("lact", "gpu-lact"));
     assert!(cfg.presets[DEFAULT_PRESET_ID].is_hook_enabled("gpu-lact"));
-    assert_eq!(cfg.games["steam:999"].hook_overrides.get("gpu-lact"), Some(&false));
+    assert_eq!(
+        cfg.games["steam:999"].hook_overrides.get("gpu-lact"),
+        Some(&false)
+    );
 
     assert!(cfg.delete_hook_and_cleanup("gpu-lact"));
     assert!(!cfg.presets[DEFAULT_PRESET_ID].is_hook_enabled("gpu-lact"));
-    assert!(!cfg.games["steam:999"].hook_overrides.contains_key("gpu-lact"));
+    assert!(
+        !cfg.games["steam:999"]
+            .hook_overrides
+            .contains_key("gpu-lact")
+    );
 }

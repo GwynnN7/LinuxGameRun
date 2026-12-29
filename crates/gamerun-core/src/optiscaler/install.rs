@@ -404,7 +404,12 @@ pub fn sync_game(
 
         // Linux case-sensitivity fix: ensure `D3D12_OptiScaler` (capital S) exists if the package
         // shipped a differently cased directory such as `D3D12_Optiscaler`.
-        ensure_agility_sdk_casing_copy(target_dir, &backup_dir, &mut manifest, &mut recorded_files)?;
+        ensure_agility_sdk_casing_copy(
+            target_dir,
+            &backup_dir,
+            &mut manifest,
+            &mut recorded_files,
+        )?;
 
         // ── 2. Companion components (Fakenvapi, OptiPatcher, NukemFG, Streamline, XeFGUnlock, DLSS Enabler)
         let extras_rel_prefix = if target_dir.join("OptiScaler").is_dir() {
@@ -436,9 +441,7 @@ pub fn sync_game(
                     }
                 }
             } else {
-                warnings.push(format!(
-                    "Fakenvapi '{tag}' is not downloaded yet; skipped."
-                ));
+                warnings.push(format!("Fakenvapi '{tag}' is not downloaded yet; skipped."));
             }
         }
 
@@ -464,31 +467,28 @@ pub fn sync_game(
             }
         }
 
-        if resolved.frame_gen.requires_nukem_fg() {
-            if let Some(tag) =
+        if resolved.frame_gen.requires_nukem_fg()
+            && let Some(tag) =
                 catalog.resolve_component_tag(data_root, ComponentKind::NukemFg, "latest")
-            {
-                let dir = component_cache_dir(data_root, ComponentKind::NukemFg, &tag);
-                if dir.is_dir() {
-                    if let Some(dll) =
-                        find_file_named_ci(&dir, "dlssg_to_fsr3_amd_is_better.dll")
-                    {
-                        stage_file(
-                            &dll,
-                            target_dir,
-                            "dlssg_to_fsr3_amd_is_better.dll",
-                            &backup_dir,
-                            true,
-                            &mut manifest,
-                            &mut recorded_files,
-                        )?;
-                    }
-                } else {
-                    warnings.push(
+        {
+            let dir = component_cache_dir(data_root, ComponentKind::NukemFg, &tag);
+            if dir.is_dir() {
+                if let Some(dll) = find_file_named_ci(&dir, "dlssg_to_fsr3_amd_is_better.dll") {
+                    stage_file(
+                        &dll,
+                        target_dir,
+                        "dlssg_to_fsr3_amd_is_better.dll",
+                        &backup_dir,
+                        true,
+                        &mut manifest,
+                        &mut recorded_files,
+                    )?;
+                }
+            } else {
+                warnings.push(
                         "Nukem dlssg-to-fsr3 is not downloaded yet; download it from the OptiScaler page."
                             .to_string(),
                     );
-                }
             }
         }
 
@@ -538,63 +538,60 @@ pub fn sync_game(
             }
         }
 
-        if resolved.frame_gen.requires_xefg_unlock() {
-            if let Some(tag) =
+        if resolved.frame_gen.requires_xefg_unlock()
+            && let Some(tag) =
                 catalog.resolve_component_tag(data_root, ComponentKind::XeFgUnlock, "latest")
-            {
-                let dir = component_cache_dir(data_root, ComponentKind::XeFgUnlock, &tag);
-                if dir.is_dir() {
-                    if let Some(asi) = find_file_with_ext(&dir, "asi") {
-                        let rel = format!("{extras_rel_prefix}plugins/XeFGUnlock.asi");
-                        stage_file(
-                            &asi,
-                            target_dir,
-                            &rel,
-                            &backup_dir,
-                            true,
-                            &mut manifest,
-                            &mut recorded_files,
-                        )?;
-                    }
-                } else {
-                    warnings.push(
-                        "XeFGUnlock plugin (needed for XeFG x3–x6) is not downloaded yet."
-                            .to_string(),
-                    );
+        {
+            let dir = component_cache_dir(data_root, ComponentKind::XeFgUnlock, &tag);
+            if dir.is_dir() {
+                if let Some(asi) = find_file_with_ext(&dir, "asi") {
+                    let rel = format!("{extras_rel_prefix}plugins/XeFGUnlock.asi");
+                    stage_file(
+                        &asi,
+                        target_dir,
+                        &rel,
+                        &backup_dir,
+                        true,
+                        &mut manifest,
+                        &mut recorded_files,
+                    )?;
                 }
+            } else {
+                warnings.push(
+                    "XeFGUnlock plugin (needed for XeFG x3–x6) is not downloaded yet.".to_string(),
+                );
             }
         }
 
-        if resolved.frame_gen.requires_dlss_enabler() {
-            if let Some(tag) =
+        if resolved.frame_gen.requires_dlss_enabler()
+            && let Some(tag) =
                 catalog.resolve_component_tag(data_root, ComponentKind::DlssEnabler, "latest")
-            {
-                let dir = component_cache_dir(data_root, ComponentKind::DlssEnabler, &tag);
-                if dir.is_dir() {
-                    if let Some(dll) = find_file_named_ci(&dir, "dlss-enabler-headless.dll")
-                        .or_else(|| find_file_named_ci(&dir, "dlss-enabler.dll"))
-                    {
-                        let name = dll
-                            .file_name()
-                            .and_then(|n| n.to_str())
-                            .unwrap_or("dlss-enabler-headless.dll");
-                        let rel = format!("{extras_rel_prefix}{name}");
-                        stage_file(
-                            &dll,
-                            target_dir,
-                            &rel,
-                            &backup_dir,
-                            true,
-                            &mut manifest,
-                            &mut recorded_files,
-                        )?;
-                    }
-                } else {
-                    warnings.push(
+        {
+            let dir = component_cache_dir(data_root, ComponentKind::DlssEnabler, &tag);
+            if dir.is_dir() {
+                if let Some(dll) = find_file_named_ci(&dir, "dlss-enabler-headless.dll")
+                    .or_else(|| find_file_named_ci(&dir, "dlss-enabler.dll"))
+                {
+                    let name = dll
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .unwrap_or("dlss-enabler-headless.dll");
+                    let rel = format!("{extras_rel_prefix}{name}");
+                    stage_file(
+                        &dll,
+                        target_dir,
+                        &rel,
+                        &backup_dir,
+                        true,
+                        &mut manifest,
+                        &mut recorded_files,
+                    )?;
+                }
+            } else {
+                warnings.push(
                         "DLSS Enabler (needed for Arturs/Combo NVNGX replacement) is not downloaded yet."
                             .to_string(),
                     );
-                }
             }
         }
     }
@@ -602,12 +599,12 @@ pub fn sync_game(
     // ── 3. FSR4 DLL Swap (with OptiScaler OR Swap-Only mode) ────────────────
     let mut has_custom_rdna2_amdxc64 = false;
     if let Some(ref fdir) = fsr4_dir {
-        let extras_rel_prefix = if resolved.uses_optiscaler() && target_dir.join("OptiScaler").is_dir()
-        {
-            "OptiScaler/"
-        } else {
-            ""
-        };
+        let extras_rel_prefix =
+            if resolved.uses_optiscaler() && target_dir.join("OptiScaler").is_dir() {
+                "OptiScaler/"
+            } else {
+                ""
+            };
         let files = collect_all_files(fdir);
         let mut staged_fsr4 = 0usize;
 
@@ -707,7 +704,8 @@ pub fn sync_game(
         }
 
         // Apply all managed patches (Upscalers, Quality, Spoofing, FrameGen, Shortcuts, INT8).
-        for (sec, key, val) in build_managed_ini_patches(resolved, &schema, has_custom_rdna2_amdxc64)
+        for (sec, key, val) in
+            build_managed_ini_patches(resolved, &schema, has_custom_rdna2_amdxc64)
         {
             doc.set(&sec, &key, &val);
         }
@@ -765,10 +763,8 @@ pub fn uninstall_game(state_root: &Path, game_key: &str) -> Result<UninstallOutc
                     restored_backups += 1;
                 }
             }
-        } else if dest.is_file() || dest.is_symlink() {
-            if fs::remove_file(&dest).is_ok() {
-                removed_files += 1;
-            }
+        } else if (dest.is_file() || dest.is_symlink()) && fs::remove_file(&dest).is_ok() {
+            removed_files += 1;
         }
     }
 
@@ -782,7 +778,7 @@ pub fn uninstall_game(state_root: &Path, game_key: &str) -> Result<UninstallOutc
 
     // Remove created directories deepest-first, only when empty (never nuking shared dirs like `plugins`).
     let mut dirs = manifest.created_dirs.clone();
-    dirs.sort_by(|a, b| b.len().cmp(&a.len()));
+    dirs.sort_by_key(|a| std::cmp::Reverse(a.len()));
     for rel_dir in dirs {
         let full = manifest.target_dir.join(&rel_dir);
         let _ = fs::remove_dir(&full);
@@ -798,10 +794,10 @@ pub fn uninstall_game(state_root: &Path, game_key: &str) -> Result<UninstallOutc
 }
 
 fn manifest_markers_present(manifest: &InstallManifest) -> bool {
-    if let Some(ref inj) = manifest.injection_dll {
-        if !manifest.target_dir.join(inj).is_file() {
-            return false;
-        }
+    if let Some(ref inj) = manifest.injection_dll
+        && !manifest.target_dir.join(inj).is_file()
+    {
+        return false;
     }
     !manifest.files.is_empty()
 }
