@@ -107,7 +107,7 @@ pub fn load_manifest(state_root: &Path, game_key: &str) -> Option<InstallManifes
     serde_json::from_str(&content).ok()
 }
 
-/// Lists all games that currently have an OptiScaler / FSR 4 install manifest on disk.
+/// Lists all games that currently have an OptiScaler / FSR4 install manifest on disk.
 pub fn list_installed_manifests(state_root: &Path) -> Vec<InstallManifest> {
     let games_dir = state_root.join("games");
     let Ok(entries) = fs::read_dir(&games_dir) else {
@@ -166,7 +166,7 @@ pub fn sync_game(
     }
     if !resolved.uses_optiscaler() && !resolved.uses_fsr4_swap() {
         return Ok(SyncOutcome::Skipped(
-            "Both OptiScaler and FSR 4 DLL swap are set to None.".to_string(),
+            "Both OptiScaler and FSR4 DLL swap are set to None.".to_string(),
         ));
     }
     if !target_dir.is_dir() {
@@ -246,7 +246,7 @@ pub fn sync_game(
         let dir = fsr4_cache_dir(data_root, resolved.fsr4_variant, tag);
         if !dir.is_dir() {
             return Err(GamerunError::OptiScaler(format!(
-                "FSR 4 DLL '{}' ({}) is not downloaded yet. Download or import it first.",
+                "FSR4 DLL '{}' ({}) is not downloaded yet. Download or import it first.",
                 tag,
                 resolved.fsr4_variant.display_name()
             )));
@@ -599,7 +599,7 @@ pub fn sync_game(
         }
     }
 
-    // ── 3. FSR 4 DLL Swap (with OptiScaler OR Swap-Only mode) ────────────────
+    // ── 3. FSR4 DLL Swap (with OptiScaler OR Swap-Only mode) ────────────────
     let mut has_custom_rdna2_amdxc64 = false;
     if let Some(ref fdir) = fsr4_dir {
         let extras_rel_prefix = if resolved.uses_optiscaler() && target_dir.join("OptiScaler").is_dir()

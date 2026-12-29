@@ -356,10 +356,132 @@ pub fn find_steam_apps_obj(root: &VdfObject) -> Option<&VdfObject> {
     root.get_path_obj_ci(&["UserLocalConfigStore", "Software", "Valve", "Steam", "apps"])
 }
 
+pub fn find_steam_config_steam_obj(root: &VdfObject) -> Option<&VdfObject> {
+    root.get_path_obj_ci(&["InstallConfigStore", "Software", "Valve", "Steam"])
+}
+
+pub fn find_steam_compat_tool_mapping_obj(root: &VdfObject) -> Option<&VdfObject> {
+    root.get_path_obj_ci(&[
+        "InstallConfigStore",
+        "Software",
+        "Valve",
+        "Steam",
+        "CompatToolMapping",
+    ])
+}
+
+/// Surgically patches `CompatToolMapping` entries in Steam's `config/config.vdf`.
+/// - `Some(tool_name)` sets/creates the mapping for `app_id` (use `"0"` for Steam's global default).
+/// - `None` removes the override entry for `app_id` so Steam falls back to default.
+pub fn patch_steam_compat_tool_mapping(
+    vdf_text: &str,
+    updates: &[(String, Option<String>)],
+) -> Result<String> {
+    let mut current = vdf_text.to_string();
+    let newline = if current.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
+
+    for (app_id, maybe_tool) in updates {
+        let root = parse_vdf(&current)?;
+
+        // Ensure CompatToolMapping exists if we're setting a tool.
+        if find_steam_compat_tool_mapping_obj(&root).is_none() {
+            if maybe_tool.is_none() {
+                continue;
+            }
+            let steam_obj = find_steam_config_steam_obj(&root).ok_or_else(|| {
+                GamerunError::VdfParse(
+                    "Could not locate InstallConfigStore -> Software -> Valve -> Steam in config.vdf"
+                        .to_string(),
+                )
+            })?;
+            let steam_indent = detect_line_indent(&current, steam_obj.close_brace);
+            let mapping_indent = format!("{steam_indent}\t");
+            let insert_pos = line_start_of(&current, steam_obj.close_brace);
+            let block = format!(
+                "{mapping_indent}\"CompatToolMapping\"{newline}{mapping_indent}{{{newline}{mapping_indent}}}{newline}"
+            );
+            current.insert_str(insert_pos, &block);
+        }
+
+        let root = parse_vdf(&current)?;
+        let mapping_obj = find_steam_compat_tool_mapping_obj(&root).ok_or_else(|| {
+            GamerunError::VdfParse(
+                "Could not locate CompatToolMapping in config.vdf".to_string(),
+            )
+        })?;
+
+        match maybe_tool {
+            Some(tool_name) => {
+                let escaped = escape_vdf_string(tool_name);
+                if let Some(app_obj) = mapping_obj.get_obj_ci(app_id) {
+                    if let Some(name_entry) = app_obj.get_ci("name") {
+                        match &name_entry.value {
+                            VdfValue::Str { raw_span, .. } => {
+                                let replacement = format!("\"{escaped}\"");
+                                current.replace_range(raw_span.clone(), &replacement);
+                            }
+                            VdfValue::Obj(_) => {
+                                return Err(GamerunError::VdfParse(format!(
+                                    "CompatToolMapping.{app_id}.name is an object, expected string"
+                                )));
+                            }
+                        }
+                    } else {
+                        let indent = detect_line_indent(&current, app_obj.close_brace);
+                        let child_indent = format!("{indent}\t");
+                        let insert_pos = line_start_of(&current, app_obj.close_brace);
+                        let line = format!("{child_indent}\"name\"\t\t\"{escaped}\"{newline}");
+                        current.insert_str(insert_pos, &line);
+                    }
+                } else {
+                    let map_indent = detect_line_indent(&current, mapping_obj.close_brace);
+                    let app_indent = format!("{map_indent}\t");
+                    let child_indent = format!("{app_indent}\t");
+                    let insert_pos = line_start_of(&current, mapping_obj.close_brace);
+                    let priority = if app_id == "0" { "75" } else { "250" };
+                    let block = format!(
+                        "{app_indent}\"{app_id}\"{newline}\
+                         {app_indent}{{{newline}\
+                         {child_indent}\"name\"\t\t\"{escaped}\"{newline}\
+                         {child_indent}\"config\"\t\t\"\"{newline}\
+                         {child_indent}\"priority\"\t\t\"{priority}\"{newline}\
+                         {app_indent}}}{newline}"
+                    );
+                    current.insert_str(insert_pos, &block);
+                }
+            }
+            None => {
+                if let Some(entry) = mapping_obj.get_ci(app_id)
+                    && let VdfValue::Obj(app_obj) = &entry.value
+                {
+                    let start = line_start_of(&current, entry.key_span.start);
+                    let end = line_end_after(&current, app_obj.close_brace);
+                    current.replace_range(start..end, "");
+                }
+            }
+        }
+    }
+
+    // Verify the patched VDF still parses cleanly.
+    let _ = parse_vdf(&current)?;
+    Ok(current)
+}
+
 fn line_start_of(text: &str, byte_idx: usize) -> usize {
     match text[..byte_idx].rfind('\n') {
         Some(pos) => pos + 1,
         None => 0,
+    }
+}
+
+fn line_end_after(text: &str, byte_idx: usize) -> usize {
+    match text[byte_idx..].find('\n') {
+        Some(rel) => byte_idx + rel + 1,
+        None => text.len(),
     }
 }
 

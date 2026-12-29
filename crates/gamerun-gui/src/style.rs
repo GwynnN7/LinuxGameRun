@@ -906,7 +906,7 @@ fn show_add_command_dialog(
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
         .description(esc(&format!(
-            "Executed via `sh -c`. Supports {{home}}, {{session}}, {{game}}.\nExample: {placeholder}"
+            "Supports {{home}}, {{session}}, {{game}}.\nExample: {placeholder}"
         )))
         .build();
     let cmd_row = adw::EntryRow::builder().title("Shell Command").build();

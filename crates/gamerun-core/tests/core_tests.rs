@@ -619,6 +619,64 @@ fn hyprctl_monitors_json_parsing_and_fallback() {
     assert_eq!(parse_hyprctl_monitors_hz("invalid json"), None);
     assert_eq!(parse_hyprctl_monitors_hz("[]"), None);
 
+    // Sway (`swaymsg -t get_outputs`, refresh in millihertz)
+    let sway_json = r#"[
+        {"name": "HDMI-A-1", "active": true, "focused": false, "current_mode": {"refresh": 60000}},
+        {"name": "DP-1", "active": true, "focused": true, "current_mode": {"refresh": 144001}}
+    ]"#;
+    assert_eq!(
+        gamerun_core::resolve::parse_swaymsg_outputs_hz(sway_json),
+        Some(144)
+    );
+
+    // Niri (`niri msg -j focused-output`, refresh_rate in millihertz)
+    let niri_json = r#"{
+        "name": "DP-1",
+        "current_mode": 1,
+        "modes": [
+            {"refresh_rate": 60000},
+            {"refresh_rate": 239964}
+        ]
+    }"#;
+    assert_eq!(
+        gamerun_core::resolve::parse_niri_output_hz(niri_json),
+        Some(240)
+    );
+
+    // KDE Plasma (`kscreen-doctor -j`)
+    let kde_json = r#"{
+        "outputs": [
+            {"enabled": true, "primary": false, "priority": 2, "currentModeId": "1", "modes": [{"id": "1", "refreshRate": 60.0}]},
+            {"enabled": true, "primary": true, "priority": 1, "currentModeId": "2", "modes": [{"id": "1", "refreshRate": 60.0}, {"id": "2", "refreshRate": 165.0}]}
+        ]
+    }"#;
+    assert_eq!(
+        gamerun_core::resolve::parse_kscreen_doctor_hz(kde_json),
+        Some(165)
+    );
+
+    // wlroots (`wlr-randr --json`)
+    let wlr_json = r#"[
+        {"name": "DP-1", "enabled": true, "modes": [{"current": false, "refresh": 60.0}, {"current": true, "refresh": 119.98}]}
+    ]"#;
+    assert_eq!(
+        gamerun_core::resolve::parse_wlr_randr_hz(wlr_json),
+        Some(120)
+    );
+
+    // X11 / XWayland (`xrandr --current`, prefers primary output)
+    let xrandr_out = "\
+Screen 0: minimum 320 x 200, current 4480 x 1440, maximum 16384 x 16384
+HDMI-1 connected 1920x1080+2560+0
+   1920x1080     60.00*+  50.00
+DP-1 connected primary 2560x1440+0+0
+   2560x1440    164.96*+  144.00  120.00
+";
+    assert_eq!(
+        gamerun_core::resolve::parse_xrandr_hz(xrandr_out),
+        Some(165)
+    );
+
     // Fallback to "60" when provider returns None
     let mut cfg = Config::empty();
     let mut opt = OptionDef::new_choice("c", "C", "G");

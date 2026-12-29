@@ -7,7 +7,8 @@ use chrono::Local;
 use crate::config::{atomic_write, home_dir_fallback};
 use crate::error::{GamerunError, Result};
 use crate::launchers::vdf::{
-    VdfValue, find_steam_apps_obj, parse_vdf, patch_localconfig_launch_options,
+    VdfValue, find_steam_apps_obj, find_steam_compat_tool_mapping_obj, parse_vdf,
+    patch_localconfig_launch_options, patch_steam_compat_tool_mapping,
 };
 use crate::launchers::{DiscoveredGame, LauncherKind, LauncherProvider};
 
@@ -60,6 +61,209 @@ pub fn localconfig_path(steam_root: &Path, user_id: &str) -> PathBuf {
         .join(user_id)
         .join("config")
         .join("localconfig.vdf")
+}
+
+pub fn config_vdf_path(steam_root: &Path) -> PathBuf {
+    steam_root.join("config").join("config.vdf")
+}
+
+pub fn read_compat_tool_mappings(steam_root: &Path) -> Result<BTreeMap<String, String>> {
+    let path = config_vdf_path(steam_root);
+    if !path.is_file() {
+        return Err(GamerunError::SteamConfigNotFound(
+            path.to_string_lossy().into_owned(),
+        ));
+    }
+    let content = fs::read_to_string(&path).map_err(|source| GamerunError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    parse_compat_tool_mappings_from_vdf(&content)
+}
+
+pub fn parse_compat_tool_mappings_from_vdf(vdf_text: &str) -> Result<BTreeMap<String, String>> {
+    let root = parse_vdf(vdf_text)?;
+    let mut map = BTreeMap::new();
+    if let Some(mapping) = find_steam_compat_tool_mapping_obj(&root) {
+        for entry in &mapping.entries {
+            if let VdfValue::Obj(app_obj) = &entry.value
+                && let Some(name) = app_obj.get_str_ci("name")
+                && !name.trim().is_empty()
+            {
+                map.insert(entry.key.clone(), name.to_string());
+            }
+        }
+    }
+    Ok(map)
+}
+
+pub fn read_global_compat_tool(steam_root: &Path) -> Option<String> {
+    read_compat_tool_mappings(steam_root)
+        .ok()
+        .and_then(|m| m.get("0").cloned())
+}
+
+/// Applies one or more `CompatToolMapping` updates to `<steam_root>/config/config.vdf`.
+/// Refuses if Steam is running, writes a timestamped backup first, and saves atomically.
+pub fn apply_compat_tool_mappings(
+    steam_root: &Path,
+    updates: &[(String, Option<String>)],
+    backups_dir: &Path,
+) -> Result<SteamPatchResult> {
+    if is_steam_running() {
+        return Err(GamerunError::SteamRunning);
+    }
+    apply_compat_tool_mappings_unchecked(steam_root, updates, backups_dir)
+}
+
+/// Same as `apply_compat_tool_mappings` without checking `/proc` (useful for unit tests).
+pub fn apply_compat_tool_mappings_unchecked(
+    steam_root: &Path,
+    updates: &[(String, Option<String>)],
+    backups_dir: &Path,
+) -> Result<SteamPatchResult> {
+    let vdf_path = config_vdf_path(steam_root);
+    if !vdf_path.is_file() {
+        return Err(GamerunError::SteamConfigNotFound(
+            vdf_path.to_string_lossy().into_owned(),
+        ));
+    }
+
+    let original = fs::read_to_string(&vdf_path).map_err(|source| GamerunError::Io {
+        path: vdf_path.clone(),
+        source,
+    })?;
+
+    let timestamp = Local::now().format("%Y%m%d_%H%M%S");
+    let backup_path = backups_dir.join(format!("config_{timestamp}.vdf"));
+    atomic_write(&backup_path, original.as_bytes())?;
+
+    let patched = patch_steam_compat_tool_mapping(&original, updates)?;
+    atomic_write(&vdf_path, patched.as_bytes())?;
+
+    Ok(SteamPatchResult {
+        backup_path,
+        patched_count: updates.len(),
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OfficialSteamProton {
+    pub app_id: String,
+    pub internal_name: String,
+    pub display_name: String,
+    pub install_dir: Option<PathBuf>,
+}
+
+fn known_official_proton_internal_name(app_id: &str, manifest_name: &str) -> Option<String> {
+    let known = match app_id {
+        "1493710" => Some("proton_experimental"),
+        "2180100" => Some("proton_hotfix"),
+        "3658110" => Some("proton_10"),
+        "2805730" => Some("proton_9"),
+        "2348590" => Some("proton_8"),
+        "1887720" => Some("proton_7"),
+        "1580130" => Some("proton_6"),
+        "1420170" => Some("proton_513"),
+        "1245040" => Some("proton_5"),
+        "1113280" => Some("proton_411"),
+        "1054830" => Some("proton_42"),
+        "961940" => Some("proton_316"),
+        "858280" => Some("proton_37"),
+        _ => None,
+    };
+    if let Some(k) = known {
+        return Some(k.to_string());
+    }
+    // Heuristic fallback for future official Valve Proton versions (e.g. "Proton 11.0" -> "proton_11").
+    let lower = manifest_name.trim().to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("proton ") {
+        let first = rest.split_whitespace().next()?;
+        if first.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            let major = first.split('.').next()?;
+            if !major.is_empty() && major.chars().all(|c| c.is_ascii_digit()) {
+                return Some(format!("proton_{major}"));
+            }
+        }
+    }
+    None
+}
+
+/// Lists installed official Valve Proton builds across all Steam library folders.
+pub fn list_official_steam_proton_tools(steam_root: &Path) -> Vec<OfficialSteamProton> {
+    let libraries = parse_library_folders(steam_root);
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut tools = Vec::new();
+
+    for lib in libraries {
+        let steamapps = lib.join("steamapps");
+        let Ok(entries) = fs::read_dir(&steamapps) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let fname = entry.file_name().to_string_lossy().into_owned();
+            if !fname.starts_with("appmanifest_") || !fname.ends_with(".acf") {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(entry.path()) else {
+                continue;
+            };
+            let Ok(root) = parse_vdf(&content) else {
+                continue;
+            };
+            let Some(state) = root.get_obj_ci("AppState") else {
+                continue;
+            };
+            let Some(app_id) = state.get_str_ci("appid") else {
+                continue;
+            };
+            let Some(name) = state.get_str_ci("name") else {
+                continue;
+            };
+            let lower = name.to_ascii_lowercase();
+            if lower.contains("battleye") || lower.contains("easyanticheat") || lower.contains("next") {
+                continue;
+            }
+            let Some(internal_name) = known_official_proton_internal_name(app_id, name) else {
+                continue;
+            };
+            if !seen.insert(internal_name.clone()) {
+                continue;
+            }
+            let install_dir = state
+                .get_str_ci("installdir")
+                .filter(|d| !d.is_empty())
+                .map(|d| steamapps.join("common").join(d))
+                .filter(|p| p.is_dir());
+
+            tools.push(OfficialSteamProton {
+                app_id: app_id.to_string(),
+                internal_name,
+                display_name: name.to_string(),
+                install_dir,
+            });
+        }
+    }
+
+    // Order: Experimental, Hotfix, then newest numeric version descending.
+    tools.sort_by(|a, b| {
+        let rank = |s: &str| match s {
+            "proton_experimental" => (0u8, 0u32),
+            "proton_hotfix" => (1u8, 0u32),
+            other => {
+                let num = other
+                    .strip_prefix("proton_")
+                    .and_then(|n| n.parse::<u32>().ok())
+                    .unwrap_or(0);
+                (2u8, u32::MAX - num)
+            }
+        };
+        rank(&a.internal_name)
+            .cmp(&rank(&b.internal_name))
+            .then_with(|| a.display_name.cmp(&b.display_name))
+    });
+
+    tools
 }
 
 pub fn parse_library_folders(steam_root: &Path) -> Vec<PathBuf> {

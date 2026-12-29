@@ -29,10 +29,10 @@ pub enum GamerunError {
     #[error("VDF parse error: {0}")]
     VdfParse(String),
 
-    #[error("Steam is currently running; close Steam completely before modifying localconfig.vdf")]
+    #[error("Steam is currently running; close Steam completely before modifying Steam configuration files")]
     SteamRunning,
 
-    #[error("Steam userdata or localconfig.vdf not found: {0}")]
+    #[error("Steam userdata or config VDF not found: {0}")]
     SteamConfigNotFound(String),
 
     #[error("JSON parse error at {path}: {source}")]
@@ -44,6 +44,9 @@ pub enum GamerunError {
 
     #[error("OptiScaler error: {0}")]
     OptiScaler(String),
+
+    #[error("Proton manager error: {0}")]
+    Proton(String),
 }
 
 pub type Result<T> = std::result::Result<T, GamerunError>;

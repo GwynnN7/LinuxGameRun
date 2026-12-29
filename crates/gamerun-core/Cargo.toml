@@ -7,6 +7,7 @@ license.workspace = true
 [features]
 default = []
 optiscaler-net = ["dep:ureq", "dep:sevenz-rust2", "dep:zip"]
+proton-net = ["dep:ureq", "dep:tar", "dep:flate2", "dep:lzma-rust2"]
 
 [dependencies]
 serde.workspace = true
@@ -20,6 +21,9 @@ sha2.workspace = true
 ureq = { workspace = true, optional = true }
 sevenz-rust2 = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }
+tar = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+lzma-rust2 = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile.workspace = true

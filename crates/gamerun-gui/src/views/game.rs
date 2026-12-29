@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -34,6 +35,8 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         override_count,
         resolved_map,
         resolved_hook_map,
+        active_preset_id,
+        active_preset_cfg,
         grouped,
         ordered_hooks,
         preset_ids,
@@ -88,6 +91,8 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
             .into_iter()
             .map(|rh| (rh.hook_id.clone(), rh))
             .collect();
+        let active_preset_id = resolved.preset_id.clone();
+        let active_preset_cfg = st.config.presets.get(&active_preset_id).cloned();
 
         let default_name = st
             .config
@@ -122,6 +127,8 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
             override_count,
             resolved_map,
             resolved_hook_map,
+            active_preset_id,
+            active_preset_cfg,
             st.grouped_options(),
             st.ordered_hooks(),
             p_ids,
@@ -357,7 +364,12 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
     hero_group.add(&hero_card);
     page.add(&hero_group);
 
-    // 2. OptiScaler & FSR 4 per-game setup (first section above Launch Profile)
+    // 2. Proton Version per-game selector (Steam & Heroic)
+    if let Some(proton_group) = crate::views::proton::build_game_section(ctrl, &raw_id, launcher) {
+        page.add(&proton_group);
+    }
+
+    // 3. OptiScaler & FSR4 per-game setup (above Launch Profile)
     let opti_group = crate::views::optiscaler::build_game_section(
         ctrl,
         game_key,
@@ -499,6 +511,41 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
     }
 
     // Dynamic Options subsections grouped by `group`
+    let (inherited_prov_text, inherited_prov_class): (String, Option<&'static str>) =
+        if active_preset_id == DEFAULT_PRESET_ID {
+            ("Default".to_string(), None)
+        } else {
+            let pname = preset_names
+                .get(&active_preset_id)
+                .map(String::as_str)
+                .unwrap_or(active_preset_id.as_str());
+            (format!("Preset: {pname}"), Some("gamerun-pill-accent"))
+        };
+
+    let sync_override_badges: Rc<dyn Fn()> = {
+        let c = ctrl.clone();
+        let gkey = game_key.to_string();
+        let ov_p = ov_pill.clone();
+        let reset_all = reset_all_btn.clone();
+        Rc::new(move || {
+            let count = c.state.borrow().game_override_count(&gkey);
+            if count > 0 {
+                set_pill_state(
+                    &ov_p,
+                    &format!("{count} override{}", if count == 1 { "" } else { "s" }),
+                    Some("gamerun-pill-success"),
+                );
+                reset_all.set_sensitive(true);
+                reset_all.add_css_class("destructive-action");
+            } else {
+                set_pill_state(&ov_p, "Preset only", None);
+                reset_all.set_sensitive(false);
+                reset_all.remove_css_class("destructive-action");
+            }
+            sidebar::rebuild_games_list(&c);
+        })
+    };
+
     if grouped.is_empty() {
         let empty_group = adw::PreferencesGroup::builder()
             .title("Options")
@@ -516,6 +563,11 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                     continue;
                 };
                 let is_overridden = game_cfg.overrides.contains_key(&opt.id);
+                let inherited_val = active_preset_cfg
+                    .as_ref()
+                    .and_then(|p| p.overrides.get(&opt.id))
+                    .cloned()
+                    .unwrap_or_else(|| opt.unset_value());
 
                 let (prov_text, prov_class) = match &ro.pre_session_source {
                     ResolutionSource::Preset(pid) if pid == DEFAULT_PRESET_ID => {
@@ -554,29 +606,13 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                     .visible(is_overridden)
                     .sensitive(is_overridden)
                     .build();
-                {
-                    let c = ctrl.clone();
-                    let gkey = game_key.to_string();
-                    let opt_id = opt.id.clone();
-                    reset_btn.connect_clicked(move |_| {
-                        {
-                            let mut st = c.state.borrow_mut();
-                            if let Some(gc) = st.config.games.get_mut(&gkey) {
-                                gc.overrides.remove(&opt_id);
-                            }
-                            prune_if_empty(&mut st.config, &gkey, launcher);
-                        }
-                        c.mark_dirty();
-                        sidebar::rebuild_games_list(&c);
-                        let c2 = c.clone();
-                        glib::idle_add_local_once(move || c2.rebuild_current_view());
-                    });
-                }
 
                 let prov_pill = make_pill(&prov_text, prov_class);
+                let suppress = Rc::new(Cell::new(false));
 
                 match opt.kind {
                     OptionKind::Toggle => {
+                        let inherited_bool = inherited_val.as_bool().unwrap_or(false);
                         let row = adw::SwitchRow::builder()
                             .title(esc(&opt.name))
                             .title_lines(2)
@@ -589,24 +625,80 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                         row.add_suffix(&prov_pill);
                         row.add_suffix(&reset_btn);
 
+                        {
+                            let c = ctrl.clone();
+                            let gkey = game_key.to_string();
+                            let opt_id = opt.id.clone();
+                            let row_r = row.clone();
+                            let pill_r = prov_pill.clone();
+                            let btn_r = reset_btn.clone();
+                            let sup_r = suppress.clone();
+                            let inh_txt = inherited_prov_text.clone();
+                            let inh_cls = inherited_prov_class;
+                            let sync = sync_override_badges.clone();
+                            reset_btn.connect_clicked(move |_| {
+                                {
+                                    let mut st = c.state.borrow_mut();
+                                    if let Some(gc) = st.config.games.get_mut(&gkey) {
+                                        gc.overrides.remove(&opt_id);
+                                    }
+                                    prune_if_empty(&mut st.config, &gkey, launcher);
+                                }
+                                sup_r.set(true);
+                                row_r.set_active(inherited_bool);
+                                sup_r.set(false);
+                                set_pill_state(&pill_r, &inh_txt, inh_cls);
+                                btn_r.set_visible(false);
+                                btn_r.set_sensitive(false);
+                                c.mark_dirty();
+                                sync();
+                            });
+                        }
+
                         let c = ctrl.clone();
                         let gkey = game_key.to_string();
                         let dname = display_name.clone();
                         let opt_id = opt.id.clone();
+                        let pill_t = prov_pill.clone();
+                        let btn_t = reset_btn.clone();
+                        let sup_t = suppress.clone();
+                        let inh_txt = inherited_prov_text.clone();
+                        let inh_cls = inherited_prov_class;
+                        let sync = sync_override_badges.clone();
                         row.connect_active_notify(move |sw| {
-                            let val = OverrideValue::Bool(sw.is_active());
+                            if sup_t.get() {
+                                return;
+                            }
+                            let is_active = sw.is_active();
+                            let matches_inherited = is_active == inherited_bool;
                             {
                                 let mut st = c.state.borrow_mut();
-                                let entry = st.config.games.entry(gkey.clone()).or_default();
-                                if entry.name.is_none() && launcher != LauncherKind::Custom {
-                                    entry.name = Some(dname.clone());
+                                if matches_inherited {
+                                    if let Some(gc) = st.config.games.get_mut(&gkey) {
+                                        gc.overrides.remove(&opt_id);
+                                    }
+                                    prune_if_empty(&mut st.config, &gkey, launcher);
+                                } else {
+                                    let entry = st.config.games.entry(gkey.clone()).or_default();
+                                    if entry.name.is_none() && launcher != LauncherKind::Custom {
+                                        entry.name = Some(dname.clone());
+                                    }
+                                    entry
+                                        .overrides
+                                        .insert(opt_id.clone(), OverrideValue::Bool(is_active));
                                 }
-                                entry.overrides.insert(opt_id.clone(), val);
+                            }
+                            if matches_inherited {
+                                set_pill_state(&pill_t, &inh_txt, inh_cls);
+                                btn_t.set_visible(false);
+                                btn_t.set_sensitive(false);
+                            } else {
+                                set_pill_state(&pill_t, "Override", Some("gamerun-pill-success"));
+                                btn_t.set_visible(true);
+                                btn_t.set_sensitive(true);
                             }
                             c.mark_dirty();
-                            sidebar::rebuild_games_list(&c);
-                            let c2 = c.clone();
-                            glib::idle_add_local_once(move || c2.rebuild_current_view());
+                            sync();
                         });
                         group.add(&row);
                     }
@@ -614,6 +706,11 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                         let choice_ids: Vec<String> =
                             opt.choices.iter().map(|c| c.id.clone()).collect();
                         let choice_labels = choice_display_labels(&opt.choices);
+                        let inherited_choice = inherited_val.as_choice().unwrap_or("").to_string();
+                        let inherited_sel = choice_ids
+                            .iter()
+                            .position(|id| id == &inherited_choice)
+                            .unwrap_or(0) as u32;
                         let cur = ro.pre_session_value.as_choice().unwrap_or("");
                         let sel = choice_ids.iter().position(|id| id == cur).unwrap_or(0);
                         let row = build_clean_combo_row(
@@ -625,26 +722,88 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                         row.add_suffix(&prov_pill);
                         row.add_suffix(&reset_btn);
 
+                        {
+                            let c = ctrl.clone();
+                            let gkey = game_key.to_string();
+                            let opt_id = opt.id.clone();
+                            let row_r = row.clone();
+                            let pill_r = prov_pill.clone();
+                            let btn_r = reset_btn.clone();
+                            let sup_r = suppress.clone();
+                            let inh_txt = inherited_prov_text.clone();
+                            let inh_cls = inherited_prov_class;
+                            let sync = sync_override_badges.clone();
+                            reset_btn.connect_clicked(move |_| {
+                                {
+                                    let mut st = c.state.borrow_mut();
+                                    if let Some(gc) = st.config.games.get_mut(&gkey) {
+                                        gc.overrides.remove(&opt_id);
+                                    }
+                                    prune_if_empty(&mut st.config, &gkey, launcher);
+                                }
+                                sup_r.set(true);
+                                row_r.set_selected(inherited_sel);
+                                sup_r.set(false);
+                                set_pill_state(&pill_r, &inh_txt, inh_cls);
+                                btn_r.set_visible(false);
+                                btn_r.set_sensitive(false);
+                                c.mark_dirty();
+                                sync();
+                            });
+                        }
+
                         let c = ctrl.clone();
                         let gkey = game_key.to_string();
                         let dname = display_name.clone();
                         let opt_id = opt.id.clone();
+                        let pill_t = prov_pill.clone();
+                        let btn_t = reset_btn.clone();
+                        let sup_t = suppress.clone();
+                        let inh_txt = inherited_prov_text.clone();
+                        let inh_cls = inherited_prov_class;
+                        let sync = sync_override_badges.clone();
                         row.connect_selected_notify(move |combo| {
+                            if sup_t.get() {
+                                return;
+                            }
                             let idx = combo.selected() as usize;
                             if let Some(cid) = choice_ids.get(idx) {
-                                let val = OverrideValue::Choice(cid.clone());
+                                let matches_inherited = cid == &inherited_choice;
                                 {
                                     let mut st = c.state.borrow_mut();
-                                    let entry = st.config.games.entry(gkey.clone()).or_default();
-                                    if entry.name.is_none() && launcher != LauncherKind::Custom {
-                                        entry.name = Some(dname.clone());
+                                    if matches_inherited {
+                                        if let Some(gc) = st.config.games.get_mut(&gkey) {
+                                            gc.overrides.remove(&opt_id);
+                                        }
+                                        prune_if_empty(&mut st.config, &gkey, launcher);
+                                    } else {
+                                        let entry =
+                                            st.config.games.entry(gkey.clone()).or_default();
+                                        if entry.name.is_none() && launcher != LauncherKind::Custom
+                                        {
+                                            entry.name = Some(dname.clone());
+                                        }
+                                        entry.overrides.insert(
+                                            opt_id.clone(),
+                                            OverrideValue::Choice(cid.clone()),
+                                        );
                                     }
-                                    entry.overrides.insert(opt_id.clone(), val);
+                                }
+                                if matches_inherited {
+                                    set_pill_state(&pill_t, &inh_txt, inh_cls);
+                                    btn_t.set_visible(false);
+                                    btn_t.set_sensitive(false);
+                                } else {
+                                    set_pill_state(
+                                        &pill_t,
+                                        "Override",
+                                        Some("gamerun-pill-success"),
+                                    );
+                                    btn_t.set_visible(true);
+                                    btn_t.set_sensitive(true);
                                 }
                                 c.mark_dirty();
-                                sidebar::rebuild_games_list(&c);
-                                let c2 = c.clone();
-                                glib::idle_add_local_once(move || c2.rebuild_current_view());
+                                sync();
                             }
                         });
                         group.add(&row);
@@ -660,7 +819,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
     if !ordered_hooks.is_empty() {
         let hooks_group = adw::PreferencesGroup::builder()
             .title("Lifecycle Hooks")
-            .description("Inherited from the active preset. Toggle to override for this game.")
+            .description("Inherited from the active preset; toggle to override.")
             .build();
 
         for (_, hook) in &ordered_hooks {
@@ -668,6 +827,9 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                 continue;
             };
             let is_overridden = game_cfg.hook_overrides.contains_key(&hook.id);
+            let inherited_enabled = active_preset_cfg
+                .as_ref()
+                .is_some_and(|p| p.is_hook_enabled(&hook.id));
 
             let (prov_text, prov_class) = match &rh.pre_session_source {
                 ResolutionSource::Preset(pid) if pid == DEFAULT_PRESET_ID => {
@@ -704,24 +866,9 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                 .visible(is_overridden)
                 .sensitive(is_overridden)
                 .build();
-            {
-                let c = ctrl.clone();
-                let gkey = game_key.to_string();
-                let hid = hook.id.clone();
-                reset_btn.connect_clicked(move |_| {
-                    {
-                        let mut st = c.state.borrow_mut();
-                        if let Some(gc) = st.config.games.get_mut(&gkey) {
-                            gc.hook_overrides.remove(&hid);
-                        }
-                        prune_if_empty(&mut st.config, &gkey, launcher);
-                    }
-                    c.mark_dirty();
-                    sidebar::rebuild_games_list(&c);
-                    let c2 = c.clone();
-                    glib::idle_add_local_once(move || c2.rebuild_current_view());
-                });
-            }
+
+            let prov_pill = make_pill(&prov_text, prov_class);
+            let suppress = Rc::new(Cell::new(false));
 
             let row = adw::SwitchRow::builder()
                 .title(esc(&hook.name))
@@ -730,27 +877,81 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                 .subtitle_lines(2)
                 .active(rh.pre_session_enabled)
                 .build();
-            row.add_suffix(&make_pill(&prov_text, prov_class));
+            row.add_suffix(&prov_pill);
             row.add_suffix(&reset_btn);
+
+            {
+                let c = ctrl.clone();
+                let gkey = game_key.to_string();
+                let hid = hook.id.clone();
+                let row_r = row.clone();
+                let pill_r = prov_pill.clone();
+                let btn_r = reset_btn.clone();
+                let sup_r = suppress.clone();
+                let inh_txt = inherited_prov_text.clone();
+                let inh_cls = inherited_prov_class;
+                let sync = sync_override_badges.clone();
+                reset_btn.connect_clicked(move |_| {
+                    {
+                        let mut st = c.state.borrow_mut();
+                        if let Some(gc) = st.config.games.get_mut(&gkey) {
+                            gc.hook_overrides.remove(&hid);
+                        }
+                        prune_if_empty(&mut st.config, &gkey, launcher);
+                    }
+                    sup_r.set(true);
+                    row_r.set_active(inherited_enabled);
+                    sup_r.set(false);
+                    set_pill_state(&pill_r, &inh_txt, inh_cls);
+                    btn_r.set_visible(false);
+                    btn_r.set_sensitive(false);
+                    c.mark_dirty();
+                    sync();
+                });
+            }
 
             let c = ctrl.clone();
             let gkey = game_key.to_string();
             let dname = display_name.clone();
             let hid = hook.id.clone();
+            let pill_t = prov_pill.clone();
+            let btn_t = reset_btn.clone();
+            let sup_t = suppress.clone();
+            let inh_txt = inherited_prov_text.clone();
+            let inh_cls = inherited_prov_class;
+            let sync = sync_override_badges.clone();
             row.connect_active_notify(move |sw| {
+                if sup_t.get() {
+                    return;
+                }
                 let enabled = sw.is_active();
+                let matches_inherited = enabled == inherited_enabled;
                 {
                     let mut st = c.state.borrow_mut();
-                    let entry = st.config.games.entry(gkey.clone()).or_default();
-                    if entry.name.is_none() && launcher != LauncherKind::Custom {
-                        entry.name = Some(dname.clone());
+                    if matches_inherited {
+                        if let Some(gc) = st.config.games.get_mut(&gkey) {
+                            gc.hook_overrides.remove(&hid);
+                        }
+                        prune_if_empty(&mut st.config, &gkey, launcher);
+                    } else {
+                        let entry = st.config.games.entry(gkey.clone()).or_default();
+                        if entry.name.is_none() && launcher != LauncherKind::Custom {
+                            entry.name = Some(dname.clone());
+                        }
+                        entry.hook_overrides.insert(hid.clone(), enabled);
                     }
-                    entry.hook_overrides.insert(hid.clone(), enabled);
+                }
+                if matches_inherited {
+                    set_pill_state(&pill_t, &inh_txt, inh_cls);
+                    btn_t.set_visible(false);
+                    btn_t.set_sensitive(false);
+                } else {
+                    set_pill_state(&pill_t, "Override", Some("gamerun-pill-success"));
+                    btn_t.set_visible(true);
+                    btn_t.set_sensitive(true);
                 }
                 c.mark_dirty();
-                sidebar::rebuild_games_list(&c);
-                let c2 = c.clone();
-                glib::idle_add_local_once(move || c2.rebuild_current_view());
+                sync();
             });
             hooks_group.add(&row);
         }
@@ -761,7 +962,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
     // Custom Additions subsection (env + outer/inner wrappers + game args)
     let custom_group = adw::PreferencesGroup::builder()
         .title("Custom Additions")
-        .description("Per-game environment variables, wrappers, and extra game arguments.")
+        .description("Extra per-game environment variables, wrappers, and arguments.")
         .build();
 
     {
@@ -771,7 +972,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         let dname = display_name.clone();
         custom_group.add(&build_env_map_expander(
             "Custom Environment Variables",
-            "Merged after option and preset env",
+            "Merged after option and preset variables",
             &game_cfg.custom_env,
             Rc::new(move |new_map| {
                 {
@@ -797,7 +998,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         let dname = display_name.clone();
         custom_group.add(&build_token_list_expander(
             "Custom Outer Wrappers",
-            "Slot 1: runs before /usr/bin/env boundary",
+            "Runs before environment variables",
             "wrapper-bin",
             &game_cfg.custom_outer_wrappers,
             Rc::new(move |tokens| {
@@ -824,7 +1025,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         let dname = display_name.clone();
         custom_group.add(&build_token_list_expander(
             "Custom Inner Wrappers",
-            "Slot 4: runs after /usr/bin/env, before game executable",
+            "Runs before the game command",
             "inner-wrapper",
             &game_cfg.custom_inner_wrappers,
             Rc::new(move |tokens| {
@@ -851,7 +1052,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         let dname = display_name.clone();
         custom_group.add(&build_token_list_expander(
             "Custom Game Arguments",
-            "Slot 5: appended after the game executable ({home}, {monitor_hz})",
+            "Appended after %command%",
             "--fullscreen",
             &game_cfg.custom_game_args,
             Rc::new(move |tokens| {
@@ -876,6 +1077,16 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
 
     root.append(&page.upcast());
     root.upcast()
+}
+
+fn set_pill_state(pill: &gtk::Label, text: &str, extra_class: Option<&str>) {
+    pill.set_label(text);
+    pill.remove_css_class("gamerun-pill-accent");
+    pill.remove_css_class("gamerun-pill-success");
+    pill.remove_css_class("gamerun-pill-warning");
+    if let Some(cls) = extra_class {
+        pill.add_css_class(cls);
+    }
 }
 
 fn prune_if_empty(config: &mut gamerun_core::Config, game_key: &str, launcher: LauncherKind) {

@@ -290,7 +290,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .collect();
     let force_group = adw::PreferencesGroup::builder()
         .title("Forced Options")
-        .description("Force toggles or choices to a specific value in this session.")
+        .description("Force toggles or choices in this session.")
         .build();
     let add_force_btn = make_icon_label_button("list-add-symbolic", "Add Force");
     add_force_btn.set_tooltip_text(Some("Add a force rule for this session"));
@@ -414,7 +414,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     // 4. Subsection 2: Choice Remaps
     let remap_group = adw::PreferencesGroup::builder()
         .title("Choice Remaps")
-        .description("Substitute one choice value for another in this session.")
+        .description("Remap one choice value to another in this session.")
         .build();
     let add_remap_btn = make_icon_label_button("list-add-symbolic", "Add Remap");
     add_remap_btn.set_tooltip_text(Some("Add a choice remap rule for this session"));
@@ -525,7 +525,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .collect();
     let hooks_group = adw::PreferencesGroup::builder()
         .title("Lifecycle Hooks")
-        .description("Force lifecycle hooks on or off in this session.")
+        .description("Force hooks on or off in this session.")
         .build();
     let add_hook_btn = make_icon_label_button("list-add-symbolic", "Add Hook");
     add_hook_btn.set_tooltip_text(Some("Add a hook force rule for this session"));
@@ -630,7 +630,7 @@ fn show_add_session_dialog(ctrl: &Rc<AppController>) {
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
         .description(
-            "Create a named CLI override session (e.g. `streaming`, `docked`, `battery`). Overrides apply on top of your preset and game settings when launched with `gamerun --session <name> --`.",
+            "Create a named CLI override session applied via `gamerun --session <name> --`.",
         )
         .build();
 
@@ -826,7 +826,7 @@ fn show_add_force_rule_dialog(
     }
 
     let dialog = adw::Dialog::builder()
-        .title(format!("Add Force Rule — {session_name}"))
+        .title(format!(" Force Rule — {session_name}"))
         .content_width(440)
         .build();
 
@@ -846,7 +846,7 @@ fn show_add_force_rule_dialog(
 
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
-        .description("Force an option to a specific value whenever this session is active.")
+        .description("Force an option whenever this session is active.")
         .build();
 
     let opt_labels: Vec<String> = unforced_options
@@ -973,11 +973,7 @@ fn show_remap_rule_dialog(
 
     let is_edit = existing.is_some();
     let dialog = adw::Dialog::builder()
-        .title(if is_edit {
-            format!("Edit Choice Remap — {session_name}")
-        } else {
-            format!("Add Choice Remap — {session_name}")
-        })
+        .title(format!("Choice Remap — {session_name}"))
         .content_width(440)
         .build();
 
@@ -997,7 +993,7 @@ fn show_remap_rule_dialog(
 
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
-        .description("Remap one choice value to another whenever this session is active.")
+        .description("Remap one choice whenever this session is active.")
         .build();
 
     let initial_opt_idx = existing
@@ -1016,8 +1012,8 @@ fn show_remap_rule_dialog(
         .selected(initial_opt_idx as u32)
         .build();
 
-    let from_row = adw::ComboRow::builder().title("When Choice Is").build();
-    let to_row = adw::ComboRow::builder().title("Remap To").build();
+    let from_row = adw::ComboRow::builder().title("When Choice is").build();
+    let to_row = adw::ComboRow::builder().title("Remap to").build();
 
     let sync_choices = {
         let opts = choice_options.to_vec();
@@ -1131,7 +1127,7 @@ fn show_add_force_hook_dialog(
     }
 
     let dialog = adw::Dialog::builder()
-        .title(format!("Add Hook Rule — {session_name}"))
+        .title(format!("Hook Rule — {session_name}"))
         .content_width(440)
         .build();
 
@@ -1151,7 +1147,7 @@ fn show_add_force_hook_dialog(
 
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
-        .description("Force a lifecycle hook on or off whenever this session is active.")
+        .description("Force a lifecycle hook whenever this session is active.")
         .build();
 
     let hook_labels: Vec<String> = unforced_hooks

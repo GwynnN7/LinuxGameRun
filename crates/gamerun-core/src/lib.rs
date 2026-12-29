@@ -3,6 +3,7 @@ pub mod error;
 pub mod hooks;
 pub mod launchers;
 pub mod optiscaler;
+pub mod proton;
 pub mod resolve;
 
 pub use config::{

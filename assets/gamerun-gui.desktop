@@ -1,9 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=ProtonLaunchOptions
-Comment=Manage Steam, Heroic, and custom game launch options
+Name=LinuxGameRun
+Comment=Manage Linux game launch options, OptiScaler, and Proton versions
 Exec=gamerun-gui
 Icon=gamerun-gui
 Terminal=false
 Categories=Game;Utility;Settings;
-StartupWMClass=io.github.gwynnn7.ProtonLaunchOptions
+StartupWMClass=io.github.gwynnn7.LinuxGameRun

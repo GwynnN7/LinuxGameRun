@@ -14,7 +14,7 @@ pub const CATALOG_COOLDOWN_SECS: i64 = 15 * 60;
 pub const MAX_STABLE_CATALOG_ENTRIES: usize = 5;
 pub const MAX_BETA_CATALOG_ENTRIES: usize = 5;
 pub const MAX_NIGHTLY_CATALOG_ENTRIES: usize = 3;
-// Higher cap for FSR 4 because a single release ships ~8–10 GPU/Lite/Exact variants.
+// Higher cap for FSR4 because a single release ships ~8–10 GPU/Lite/Exact variants.
 pub const MAX_FSR4_CATALOG_ENTRIES: usize = 15;
 pub const MAX_COMPONENT_CATALOG_ENTRIES: usize = 5;
 
@@ -403,8 +403,8 @@ fn list_nonempty_subdirs(dir: &Path) -> Vec<String> {
     items.into_iter().map(|(_, n)| n).collect()
 }
 
-/// Formats raw GitHub FSR 4 tags (e.g. `FSR_4.1.2_RX7000_Exact`) into clean labels
-/// (`FSR 4.1.2 RX7000 Exact`).
+/// Formats raw GitHub FSR4 tags (e.g. `FSR_4.1.2_RX7000_Exact`) into clean labels
+/// (`FSR4.1.2 RX7000 Exact`).
 pub fn format_fsr4_display_label(tag: &str) -> String {
     if let Some(custom) = tag.strip_prefix("custom:") {
         return format!("Custom: {custom}");
@@ -428,7 +428,7 @@ pub fn import_custom_optiscaler_dir(
     Ok(tag)
 }
 
-/// Imports a user-supplied local `.dll` file (or folder of DLLs) as a `custom:<name>` FSR 4 override.
+/// Imports a user-supplied local `.dll` file (or folder of DLLs) as a `custom:<name>` FSR4 override.
 pub fn import_custom_fsr4_path(
     data_root: &Path,
     name: &str,
@@ -449,7 +449,7 @@ pub fn import_custom_fsr4_path(
     } else if source_path.is_file() {
         let fname = source_path
             .file_name()
-            .ok_or_else(|| GamerunError::OptiScaler("Invalid FSR 4 DLL path".to_string()))?;
+            .ok_or_else(|| GamerunError::OptiScaler("Invalid FSR4 DLL path".to_string()))?;
         let target = dest.join(fname);
         fs::copy(source_path, &target).map_err(|source| GamerunError::Io {
             path: target,

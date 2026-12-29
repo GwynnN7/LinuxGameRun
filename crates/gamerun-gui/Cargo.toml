@@ -9,6 +9,6 @@ name = "gamerun-gui"
 path = "src/main.rs"
 
 [dependencies]
-gamerun-core = { path = "../gamerun-core", features = ["optiscaler-net"] }
+gamerun-core = { path = "../gamerun-core", features = ["optiscaler-net", "proton-net"] }
 gtk4.workspace = true
 libadwaita.workspace = true

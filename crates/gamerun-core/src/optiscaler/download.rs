@@ -18,7 +18,7 @@ use crate::optiscaler::{
     Fsr4Variant, OptiScalerChannel, OptiScalerSourcesConfig, ResolvedOptiScalerConfig,
 };
 
-const USER_AGENT: &str = "ProtonLaunchOptions/0.1 (Linux)";
+const USER_AGENT: &str = "LinuxGameRun/0.1 (Linux)";
 const STAGGER_DELAY: Duration = Duration::from_millis(120);
 
 const STRUCTURAL_OPTISCALER_DIRS: &[&str] = &[
@@ -120,14 +120,14 @@ pub fn refresh_catalog(
         &mut catalog.nightly,
     );
     fetch_into(
-        "FSR 4 INT8",
+        "FSR4 INT8",
         sources.fsr4_int8_repo(),
         MAX_FSR4_CATALOG_ENTRIES,
         false,
         &mut catalog.fsr4_int8,
     );
     fetch_into(
-        "FSR 4 FP8",
+        "FSR4 FP8",
         sources.fsr4_fp8_repo(),
         MAX_FSR4_CATALOG_ENTRIES,
         false,
@@ -345,7 +345,7 @@ pub fn prune_cached_dirs(parent_dir: &Path, keep_tag: &str, keep: usize) {
     }
 }
 
-/// Downloads and extracts a specific FSR 4 DLL release into the local cache.
+/// Downloads and extracts a specific FSR4 DLL release into the local cache.
 pub fn download_fsr4_release(
     data_root: &Path,
     catalog: &OptiScalerCatalog,
@@ -357,7 +357,7 @@ pub fn download_fsr4_release(
             .latest_fsr4_tag(variant)
             .ok_or_else(|| {
                 GamerunError::OptiScaler(format!(
-                    "No FSR 4 {} releases in catalog. Click 'Refresh Releases' first.",
+                    "No FSR4 {} releases in catalog. Click 'Refresh Releases' first.",
                     variant.display_name()
                 ))
             })?
@@ -377,12 +377,12 @@ pub fn download_fsr4_release(
         .find(|e| e.tag.eq_ignore_ascii_case(&tag))
         .ok_or_else(|| {
             GamerunError::OptiScaler(format!(
-                "FSR 4 release '{tag}' not found in {} catalog.",
+                "FSR4 release '{tag}' not found in {} catalog.",
                 variant.display_name()
             ))
         })?;
     let url = entry.download_url.as_deref().ok_or_else(|| {
-        GamerunError::OptiScaler(format!("FSR 4 release '{tag}' has no downloadable asset."))
+        GamerunError::OptiScaler(format!("FSR4 release '{tag}' has no downloadable asset."))
     })?;
 
     download_and_extract_to_dir(url, &dest)?;
@@ -536,7 +536,7 @@ pub fn ensure_resolved_components_cached(
     Ok((catalog, warnings))
 }
 
-/// Imports a local `.7z` or `.zip` archive as a `custom:<name>` OptiScaler build or FSR 4 override.
+/// Imports a local `.7z` or `.zip` archive as a `custom:<name>` OptiScaler build or FSR4 override.
 pub fn import_custom_archive(
     data_root: &Path,
     is_fsr4: bool,

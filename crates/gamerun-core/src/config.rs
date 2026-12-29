@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{GamerunError, Result};
 use crate::optiscaler::{OptiScalerGameConfig, OptiScalerGlobalConfig};
+use crate::proton::ProtonConfig;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const DEFAULT_PRESET_ID: &str = "default";
@@ -448,6 +449,8 @@ pub struct Config {
     pub hook_settings: HookSettings,
     #[serde(default, skip_serializing_if = "OptiScalerGlobalConfig::is_default")]
     pub optiscaler: OptiScalerGlobalConfig,
+    #[serde(default, skip_serializing_if = "ProtonConfig::is_default")]
+    pub proton: ProtonConfig,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub session_rules: BTreeMap<String, SessionRule>,
     #[serde(default)]
@@ -504,6 +507,7 @@ impl Config {
             paths: PathsConfig::default(),
             hook_settings: HookSettings::default(),
             optiscaler: OptiScalerGlobalConfig::default(),
+            proton: ProtonConfig::default(),
             session_rules: BTreeMap::new(),
             options: Vec::new(),
             hooks: Vec::new(),

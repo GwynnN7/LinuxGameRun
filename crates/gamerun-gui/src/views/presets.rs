@@ -181,6 +181,39 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     title_row.append(&stats_pill);
     hero_card.append(&title_row);
 
+    let sync_stats_pill: Rc<dyn Fn()> = {
+        let c = ctrl.clone();
+        let id = pid.clone();
+        let pill = stats_pill.clone();
+        Rc::new(move || {
+            let st = c.state.borrow();
+            let Some(p) = st.config.presets.get(&id) else {
+                return;
+            };
+            let active_opts = st
+                .config
+                .options
+                .iter()
+                .filter(|opt| {
+                    p.overrides
+                        .get(&opt.id)
+                        .is_some_and(|v| v != &opt.unset_value())
+                })
+                .count();
+            let active_hooks = st
+                .config
+                .hooks
+                .iter()
+                .filter(|h| p.is_hook_enabled(&h.id))
+                .count();
+            pill.set_label(&format!(
+                "{active_opts} option{} · {active_hooks} hook{}",
+                if active_opts == 1 { "" } else { "s" },
+                if active_hooks == 1 { "" } else { "s" }
+            ));
+        })
+    };
+
     if let Some(desc) = preset
         .description
         .as_deref()
@@ -382,6 +415,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         let id = pid.clone();
                         let oid = opt.id.clone();
                         let unset = unset_val.clone();
+                        let sync = sync_stats_pill.clone();
                         row.connect_active_notify(move |sw| {
                             let val = OverrideValue::Bool(sw.is_active());
                             {
@@ -394,6 +428,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                                     }
                                 }
                             }
+                            sync();
                             c.mark_dirty();
                         });
                         group.add(&row);
@@ -414,6 +449,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         let id = pid.clone();
                         let oid = opt.id.clone();
                         let unset = unset_val.clone();
+                        let sync = sync_stats_pill.clone();
                         row.connect_selected_notify(move |combo| {
                             let idx = combo.selected() as usize;
                             if let Some(cid) = cids.get(idx) {
@@ -428,6 +464,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                                         }
                                     }
                                 }
+                                sync();
                                 c.mark_dirty();
                             }
                         });
@@ -443,7 +480,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     // 4. Lifecycle Hooks (per-preset toggles from Manage Hooks)
     let hooks_group = adw::PreferencesGroup::builder()
         .title("Lifecycle Hooks")
-        .description("Toggle hooks defined in Manage Hooks on or off for this preset.")
+        .description("Enable or disable hooks for this preset.")
         .build();
 
     if ordered_hooks.is_empty() {
@@ -486,6 +523,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
             let c = ctrl.clone();
             let id = pid.clone();
             let hid = hook.id.clone();
+            let sync = sync_stats_pill.clone();
             row.connect_active_notify(move |sw| {
                 let enabled = sw.is_active();
                 {
@@ -497,6 +535,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         p.set_hook_enabled(&hid, enabled);
                     }
                 }
+                sync();
                 c.mark_dirty();
             });
             hooks_group.add(&row);
@@ -507,12 +546,12 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     // 5. Custom Additions for Preset
     let custom_group = adw::PreferencesGroup::builder()
         .title("Custom Additions")
-        .description("Environment variables, wrappers, and game arguments applied by this preset.")
+        .description("Extra environment variables, wrappers, and arguments for this preset.")
         .build();
 
     custom_group.add(&build_env_map_expander(
         "Environment Variables",
-        "Exported whenever this preset is active",
+        "Exported when this preset is active",
         &preset.custom_env,
         {
             let c = ctrl.clone();
@@ -532,7 +571,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
 
     custom_group.add(&build_token_list_expander(
         "Custom Outer Wrappers",
-        "Slot 1: before /usr/bin/env",
+        "Runs before environment variables",
         "wrapper-bin",
         &preset.custom_outer_wrappers,
         {
@@ -553,7 +592,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
 
     custom_group.add(&build_token_list_expander(
         "Custom Inner Wrappers",
-        "Slot 4: after /usr/bin/env",
+        "Runs before the game command",
         "inner-wrapper",
         &preset.custom_inner_wrappers,
         {
@@ -574,7 +613,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
 
     custom_group.add(&build_token_list_expander(
         "Custom Game Arguments",
-        "Slot 5: appended after game command",
+        "Appended after %command%",
         "--flag",
         &preset.custom_game_args,
         {
@@ -627,9 +666,9 @@ fn show_edit_preset_details_dialog(ctrl: &Rc<AppController>, preset_id: &str) {
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::builder()
         .description(if is_default {
-            "The Default preset ID is reserved, and its display name remains Default."
+            "The Default preset cannot be edited."
         } else {
-            "Update the display name or optional description for this preset."
+            "Update the display name or optional description."
         })
         .build();
 
@@ -705,8 +744,9 @@ fn show_new_preset_dialog(ctrl: &Rc<AppController>) {
 
     let page = adw::PreferencesPage::new();
     let group = adw::PreferencesGroup::new();
-    let name_row = adw::EntryRow::builder().title("Preset Name").build();
-    let id_row = adw::EntryRow::builder().title("Preset ID (slug)").build();
+    let name_row = adw::EntryRow::builder().title("Display Name").build();
+    let id_row = adw::EntryRow::builder().title("ID").build();
+    let desc_row = adw::EntryRow::builder().title("Description").build();
     let err_lbl = gtk::Label::builder()
         .xalign(0.0)
         .visible(false)
@@ -717,6 +757,7 @@ fn show_new_preset_dialog(ctrl: &Rc<AppController>) {
         .build();
     group.add(&name_row);
     group.add(&id_row);
+    group.add(&desc_row);
     page.add(&group);
 
     let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -766,6 +807,7 @@ fn show_new_preset_dialog(ctrl: &Rc<AppController>) {
     let d_s = dialog.clone();
     let nr_c = name_row.clone();
     let ir_c = id_row.clone();
+    let dr_c = desc_row.clone();
     let er_c = err_lbl.clone();
     create_btn.connect_clicked(move |_| {
         let slug = sanitize_slug(&ir_c.text());
@@ -782,10 +824,12 @@ fn show_new_preset_dialog(ctrl: &Rc<AppController>) {
                 return;
             }
             let name = nr_c.text().trim().to_string();
+            let desc = dr_c.text().trim().to_string();
             st.config.presets.insert(
                 slug.clone(),
                 PresetConfig {
                     name: if name.is_empty() { slug.clone() } else { name },
+                    description: if desc.is_empty() { None } else { Some(desc) },
                     ..Default::default()
                 },
             );

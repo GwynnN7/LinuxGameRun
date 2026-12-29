@@ -40,7 +40,7 @@ use crate::style::{
     WidePreferencesPage, build_clean_combo_row, esc, make_icon_label_button, make_pill,
 };
 
-/// Builds the global **OptiScaler & FSR 4** sidebar page.
+/// Builds the global **OptiScaler & FSR4** sidebar page.
 pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let page = WidePreferencesPage::new();
     let data_root = optiscaler_data_root();
@@ -53,7 +53,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let cache_group = adw::PreferencesGroup::builder()
         .title(esc("Releases & Local Cache"))
         .description(
-            "Downloads stay in ~/.local/share/gamerun/optiscaler/. Normal game launches never access the network.",
+            "Downloads are located in ~/.local/share/gamerun/optiscaler/.",
         )
         .build();
 
@@ -66,7 +66,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         catalog.fsr4_fp8.len()
     );
     let refresh_row = adw::ActionRow::builder()
-        .title("GitHub Release Catalog")
+        .title("GitHub Releases")
         .subtitle(esc(&status_sub))
         .build();
 
@@ -87,7 +87,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
             let sources = c.state.borrow().config.optiscaler.sources.clone();
             let dr = optiscaler_data_root();
             btn.set_sensitive(false);
-            c.begin_activity("Fetching OptiScaler & FSR 4 releases from GitHub...");
+            c.begin_activity("Fetching OptiScaler & FSR4 releases from GitHub...");
             run_background(
                 move || refresh_catalog(&dr, &sources, true),
                 {
@@ -99,7 +99,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         match res {
                             Ok(r) => {
                                 if r.warnings.is_empty() {
-                                    c.toast("OptiScaler release catalog updated");
+                                    c.toast("OptiScaler releases updated");
                                 } else {
                                     c.toast(&format!(
                                         "Catalog updated with {} warning(s): {}",
@@ -144,7 +144,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
                         match res {
                             Ok((_, warnings)) => {
                                 if warnings.is_empty() {
-                                    c.toast("Default OptiScaler components downloaded & cached");
+                                    c.toast("Default OptiScaler components downloaded");
                                 } else {
                                     c.toast(&format!(
                                         "Downloaded with warning: {}",
@@ -167,10 +167,10 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let update_all_sub = if installed_count == 0 {
         "No games have OptiScaler installed yet".to_string()
     } else if installed_count == 1 {
-        "Refresh releases, download updates, and re-sync 1 installed game".to_string()
+        "Refresh releases, download updates, and sync 1 installed game".to_string()
     } else {
         format!(
-            "Refresh releases, download updates, and re-sync all {installed_count} installed games"
+            "Refresh releases, download updates, and sync all {installed_count} installed games"
         )
     };
     let update_all_row = adw::ActionRow::builder()
@@ -215,7 +215,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
             std::thread::spawn(move || {
                 let total = manifests.len();
                 let _ = tx.send(BulkUpdateMsg::Progress(
-                    "Refreshing release catalog from GitHub...".to_string(),
+                    "Refreshing releases from GitHub...".to_string(),
                     None,
                 ));
                 let _ = refresh_catalog(&dr, &cfg_snapshot.optiscaler.sources, true);
@@ -318,15 +318,14 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     update_all_row.add_suffix(&update_all_btn);
     cache_group.add(&update_all_row);
 
-    // Import Local Custom Build / FSR 4 DLL row
+    // Import Local Custom Build / FSR4 DLL row
     let import_row = adw::ActionRow::builder()
-        .title("Import Local Build or FSR 4 DLL")
-        .subtitle("Add a local .7z/.zip/folder as a custom OptiScaler build or FSR 4 DLL override")
+        .title("Import Local Build or FSR4 DLL")
         .build();
     let import_btns = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     import_btns.set_valign(gtk::Align::Center);
     let import_opti_btn = make_icon_label_button("document-open-symbolic", "Import OptiScaler…");
-    let import_fsr4_btn = make_icon_label_button("document-open-symbolic", "Import FSR 4 DLL…");
+    let import_fsr4_btn = make_icon_label_button("document-open-symbolic", "Import FSR4 DLL…");
     import_btns.append(&import_opti_btn);
     import_btns.append(&import_fsr4_btn);
     import_row.add_suffix(&import_btns);
@@ -343,10 +342,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
 
     // Global behavior switches
     let sync_row = adw::SwitchRow::builder()
-        .title("Auto-sync enabled games on launch")
-        .subtitle(
-            "When gamerun launches an OptiScaler-enabled game, re-sync from local cache if global defaults or versions changed",
-        )
+        .title("Automatically sync enabled games on launch")
         .active(global.sync_on_launch)
         .build();
     {
@@ -359,9 +355,9 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     cache_group.add(&sync_row);
 
     let preserve_row = adw::SwitchRow::builder()
-        .title("Preserve in-game OptiScaler.ini edits")
+        .title("Preserve overrides made in OptiScaler.ini")
         .subtitle(
-            "Keep changes made via the in-game ImGui overlay when updating or re-syncing OptiScaler",
+            "Keep changes made via the in-game overlay when updating or syncing OptiScaler",
         )
         .active(global.preserve_ingame_ini)
         .build();
@@ -391,9 +387,9 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     cache_group.add(&winedll_row);
 
     let int8_fb_row = adw::SwitchRow::builder()
-        .title("Force legacy FSR 4 INT8 fallback keys")
+        .title("Force legacy FSR4 INT8 fallback keys")
         .subtitle(
-            "Writes UpscalerIndex=0, Fsr4ForceModel=2, Fsr4ForceEnableInt8=true, Fsr4Update=true (for non-RDNA4 GPUs using legacy INT8 builds)",
+            "Enable this only on non-RDNA4 GPUs using legacy INT8 builds",
         )
         .active(global.fsr4_int8_force_fallback)
         .build();
@@ -416,7 +412,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let defaults_group = adw::PreferencesGroup::builder()
         .title("Global Default Configuration")
         .description(
-            "Inherited by every game with OptiScaler enabled. To swap in FSR 4 without installing OptiScaler, set OptiScaler Version to 'None' and pick an FSR 4 DLL (Swap).",
+            "Inherited by every game with OptiScaler enabled.",
         )
         .build();
 
@@ -473,7 +469,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .unwrap_or(0);
     let opti_ver_row = build_clean_combo_row(
         "OptiScaler Version",
-        Some("Pin a specific release, track Latest, or select None for FSR 4 swap-only"),
+        Some("Pin a specific release, track Latest, or select None for FSR4 swap-only"),
         &opti_labels,
         opti_sel as u32,
     );
@@ -482,17 +478,29 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         let ids = opti_ids.clone();
         opti_ver_row.connect_selected_notify(move |combo| {
             if let Some(val) = ids.get(combo.selected() as usize) {
+                let was_none = c
+                    .state
+                    .borrow()
+                    .config
+                    .optiscaler
+                    .version
+                    .eq_ignore_ascii_case("none");
+                let is_none = val.eq_ignore_ascii_case("none");
                 c.state.borrow_mut().config.optiscaler.version = val.clone();
                 c.mark_dirty();
+                if was_none != is_none {
+                    let c2 = c.clone();
+                    glib::idle_add_local_once(move || c2.rebuild_current_view());
+                }
             }
         });
     }
     defaults_group.add(&opti_ver_row);
 
-    // FSR 4 Variant (INT8 | FP8)
+    // FSR4 Variant (INT8 | FP8)
     let fsr_var_row = adw::ActionRow::builder()
-        .title("FSR 4 DLL Variant (Swap)")
-        .subtitle(esc("INT8 (RX 6000/7000 & SDK INT8) or FP8 (RDNA 4 / native)"))
+        .title("FSR4 DLL Variant (Swap)")
+        .subtitle(esc("INT8 or FP8"))
         .build();
     let fsr_var_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
     fsr_var_box.add_css_class("linked");
@@ -532,7 +540,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     fsr_var_row.add_suffix(&fsr_var_box);
     defaults_group.add(&fsr_var_row);
 
-    // FSR 4 Version dropdown (Screenshot 3!)
+    // FSR4 Version dropdown (Screenshot 3!)
     let (fsr_ids, fsr_labels) =
         build_fsr4_version_choices(&data_root, &catalog, global.fsr4_variant, None);
     let fsr_sel = fsr_ids
@@ -540,8 +548,8 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .position(|id| id.eq_ignore_ascii_case(&global.fsr4_version))
         .unwrap_or(0);
     let fsr_ver_row = build_clean_combo_row(
-        "FSR 4 DLL Version",
-        Some("Pick None, Latest, or a specific RX6000/RX7000/Lite/Full/FP8 release"),
+        "FSR4 DLL Version",
+        Some("Pick None, Latest, or a specific release"),
         &fsr_labels,
         fsr_sel as u32,
     );
@@ -557,6 +565,11 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     }
     defaults_group.add(&fsr_ver_row);
 
+    let global_uses_optiscaler = !global.version.trim().is_empty()
+        && !global.version.trim().eq_ignore_ascii_case("none");
+
+    // OptiScaler-only global defaults (hidden when OptiScaler Version is None / FSR4 swap-only)
+    if global_uses_optiscaler {
     // Injection Proxy DLL
     let dll_labels: Vec<String> = PROXY_DLL_OPTIONS.iter().map(|s| s.to_string()).collect();
     let dll_sel = PROXY_DLL_OPTIONS
@@ -565,7 +578,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .unwrap_or(0);
     let dll_row = build_clean_combo_row(
         "Injection (Proxy DLL)",
-        Some("Filename OptiScaler.dll is deployed as (drives WINEDLLOVERRIDES)"),
+        Some("How OptiScaler.dll is deployed as"),
         &dll_labels,
         dll_sel as u32,
     );
@@ -589,7 +602,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .unwrap_or(0);
     let patcher_row = build_clean_combo_row(
         "OptiPatcher",
-        Some("Optional ASI plugin (plugins/OptiPatcher.asi)"),
+        Some("Optional ASI plugin"),
         &patcher_labels,
         patcher_sel as u32,
     );
@@ -616,7 +629,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .unwrap_or(0);
     let fake_row = build_clean_combo_row(
         "Fakenvapi (NVAPI / Reflex)",
-        Some("Auto installs nvapi64.dll when XeFG or DLSS-G/Nukem Frame Gen is active"),
+        Some("Auto installs nvapi64.dll when XeFG or DLSS-G/Nukem FrameGen is active"),
         &fake_labels,
         fake_sel as u32,
     );
@@ -640,12 +653,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .iter()
         .position(|u| *u == global.output_upscaler)
         .unwrap_or(0);
-    let up_row = build_clean_combo_row(
-        "Output Upscaler",
-        Some("Maps [Upscalers] in OptiScaler.ini (supports both 0.9.x and 0.10+/nightly)"),
-        &up_labels,
-        up_sel as u32,
-    );
+    let up_row = build_clean_combo_row("Output Upscaler", None, &up_labels, up_sel as u32);
     {
         let c = ctrl.clone();
         up_row.connect_selected_notify(move |combo| {
@@ -666,12 +674,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .iter()
         .position(|q| *q == global.upscaling_quality)
         .unwrap_or(0);
-    let qual_row = build_clean_combo_row(
-        "Upscaling Quality",
-        Some("Maps [UpscaleRatio] override in OptiScaler.ini"),
-        &qual_labels,
-        qual_sel as u32,
-    );
+    let qual_row = build_clean_combo_row("Upscaling Quality", None, &qual_labels, qual_sel as u32);
     {
         let c = ctrl.clone();
         qual_row.connect_selected_notify(move |combo| {
@@ -714,7 +717,6 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     // Frame Generation button row
     let fg_row = adw::ActionRow::builder()
         .title("Frame Generation")
-        .subtitle(esc("FG Output, FG Input, and FG Multiplier"))
         .build();
     let fg_pill_cls = if global.frame_gen.is_active() {
         Some("gamerun-pill-accent")
@@ -754,12 +756,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         .iter()
         .position(|s| *s == global.spoofing)
         .unwrap_or(0);
-    let spoof_row = build_clean_combo_row(
-        "Spoofing",
-        Some("Controls [Spoofing] in OptiScaler.ini (Auto is safest on Linux/Proton)"),
-        &spoof_labels,
-        spoof_sel as u32,
-    );
+    let spoof_row = build_clean_combo_row("Spoofing", None, &spoof_labels, spoof_sel as u32);
     {
         let c = ctrl.clone();
         spoof_row.connect_selected_notify(move |combo| {
@@ -770,13 +767,13 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         });
     }
     defaults_group.add(&spoof_row);
+    }
 
     page.add(&defaults_group);
 
     // ── 3. Shortcut Keys ([Menu]) ────────────────────────────────────────────
     let keys_group = adw::PreferencesGroup::builder()
         .title("Shortcut Keys")
-        .description("Maps to [Menu] virtual-key codes in OptiScaler.ini.")
         .build();
 
     let shortcut_specs: [(&str, &str, &str, &str); 4] = [
@@ -801,10 +798,9 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         ),
     ];
 
-    for (idx, (title, ini_key, def_name, cur_val)) in shortcut_specs.iter().enumerate() {
+    for (idx, (title, _ini_key, def_name, cur_val)) in shortcut_specs.iter().enumerate() {
         let row = adw::ActionRow::builder()
             .title(*title)
-            .subtitle(format!("OptiScaler.ini → [Menu] {ini_key}"))
             .build();
         let is_custom = !cur_val.trim().is_empty() && !cur_val.eq_ignore_ascii_case("auto");
         row.add_suffix(&make_pill(
@@ -866,8 +862,8 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         ("Stable Repo", DEFAULT_SOURCE_STABLE, global.sources.stable.clone(), 0),
         ("Beta Repo", DEFAULT_SOURCE_BETA, global.sources.beta.clone(), 1),
         ("Nightly Repo", DEFAULT_SOURCE_NIGHTLY, global.sources.nightly.clone(), 2),
-        ("FSR 4 INT8 Repo", DEFAULT_SOURCE_FSR4_INT8, global.sources.fsr4_int8.clone(), 3),
-        ("FSR 4 FP8 Repo", DEFAULT_SOURCE_FSR4_FP8, global.sources.fsr4_fp8.clone(), 4),
+        ("FSR4 INT8 Repo", DEFAULT_SOURCE_FSR4_INT8, global.sources.fsr4_int8.clone(), 3),
+        ("FSR4 FP8 Repo", DEFAULT_SOURCE_FSR4_FP8, global.sources.fsr4_fp8.clone(), 4),
         ("Fakenvapi Repo", DEFAULT_SOURCE_FAKENVAPI, global.sources.fakenvapi.clone(), 5),
         ("OptiPatcher Repo", DEFAULT_SOURCE_OPTIPATCHER, global.sources.optipatcher.clone(), 6),
         ("Nukem FG Repo", DEFAULT_SOURCE_NUKEM_FG, global.sources.nukem_fg.clone(), 7),
@@ -948,7 +944,7 @@ pub fn build_game_section(
     let top_group = adw::PreferencesGroup::builder()
         .title("OptiScaler")
         .description(
-            "Install OptiScaler into this game to automatically manage WINEDLLOVERRIDES and sync updates.",
+            "Install OptiScaler into this game to automatically.",
         )
         .build();
 
@@ -1116,9 +1112,9 @@ pub fn build_game_section(
         let ac = detect_anticheat(dir);
         if ac.detected {
             let ac_row = adw::ActionRow::builder()
-                .title("Anti-Cheat Detected — Use With Caution")
+                .title("Anti-Cheat Detected, use with caution")
                 .subtitle(esc(&format!(
-                    "Found: {}. DLL injection or Frame Gen may trigger kicks or bans in online games.",
+                    "Found: {}. DLL injection or FrameGen may trigger kicks or bans in online games.",
                     ac.indicators.join(", ")
                 )))
                 .build();
@@ -1132,7 +1128,7 @@ pub fn build_game_section(
     let target_sub = match (&game_opti.target_dir, &detected_target_dir) {
         (Some(custom), _) => format!("Custom: {custom}"),
         (None, Some(auto)) => format!("Auto-detected: {}", auto.display()),
-        (None, None) => "Could not auto-detect game executable folder — click Browse…".to_string(),
+        (None, None) => "Could not auto-detect game executable folder, click Browse…".to_string(),
     };
     let dir_row = adw::ActionRow::builder()
         .title("Target Executable Directory")
@@ -1281,7 +1277,7 @@ pub fn build_game_section(
     };
     let g_opti_ver_row = build_clean_combo_row(
         "OptiScaler Version",
-        Some("Set to None for FSR 4 DLL Swap-Only mode"),
+        Some("Set to None for FSR4 DLL Swap-Only mode"),
         &g_opti_labels,
         g_opti_sel as u32,
     );
@@ -1290,6 +1286,9 @@ pub fn build_game_section(
         let gkey = game_key.to_string();
         let dname = display_name.to_string();
         let ids = g_opti_ids.clone();
+        let global_uses = !global.version.trim().is_empty()
+            && !global.version.trim().eq_ignore_ascii_case("none");
+        let prev_uses = resolved.uses_optiscaler();
         g_opti_ver_row.connect_selected_notify(move |combo| {
             let idx = combo.selected() as usize;
             let val = if idx == 0 {
@@ -1297,12 +1296,20 @@ pub fn build_game_section(
             } else {
                 ids.get(idx).cloned()
             };
+            let next_uses = match val.as_deref() {
+                None => global_uses,
+                Some(v) => !v.trim().is_empty() && !v.trim().eq_ignore_ascii_case("none"),
+            };
             mutate_game_opti(&c, &gkey, &dname, launcher, |o| o.version = val);
+            if next_uses != prev_uses {
+                let c2 = c.clone();
+                glib::idle_add_local_once(move || c2.rebuild_current_view());
+            }
         });
     }
     ov_exp.add_row(&g_opti_ver_row);
 
-    // FSR 4 Variant override
+    // FSR4 Variant override
     let fsr_var_labels = vec![
         format!("Use Global ({})", global.fsr4_variant.display_name()),
         "INT8".to_string(),
@@ -1314,7 +1321,7 @@ pub fn build_game_section(
         Some(Fsr4Variant::Fp8) => 2,
     };
     let g_fsr_var_row =
-        build_clean_combo_row("FSR 4 DLL Variant", None, &fsr_var_labels, fsr_var_sel);
+        build_clean_combo_row("FSR4 DLL Variant", None, &fsr_var_labels, fsr_var_sel);
     {
         let c = ctrl.clone();
         let gkey = game_key.to_string();
@@ -1332,7 +1339,7 @@ pub fn build_game_section(
     }
     ov_exp.add_row(&g_fsr_var_row);
 
-    // FSR 4 Version override
+    // FSR4 Version override
     let (g_fsr_ids, g_fsr_labels) = build_fsr4_version_choices(
         &data_root,
         &catalog,
@@ -1347,7 +1354,7 @@ pub fn build_game_section(
             .unwrap_or(0),
     };
     let g_fsr_ver_row = build_clean_combo_row(
-        "FSR 4 DLL Version (Swap)",
+        "FSR4 DLL Version (Swap)",
         None,
         &g_fsr_labels,
         g_fsr_sel as u32,
@@ -1369,6 +1376,8 @@ pub fn build_game_section(
     }
     ov_exp.add_row(&g_fsr_ver_row);
 
+    // OptiScaler-only per-game overrides (hidden in FSR4 swap-only mode)
+    if resolved.uses_optiscaler() {
     // Injection DLL override
     let mut g_dll_labels = vec![format!("Use Global ({})", global.injection_dll)];
     g_dll_labels.extend(PROXY_DLL_OPTIONS.iter().map(|s| s.to_string()));
@@ -1670,6 +1679,7 @@ pub fn build_game_section(
         g_key_row.add_suffix(&reset_k);
     }
     ov_exp.add_row(&g_key_row);
+    }
 
     group.add(&ov_exp);
     container.append(&group);
@@ -1716,6 +1726,8 @@ pub fn show_frame_gen_dialog(
     let out_row = build_clean_combo_row("FG Output", None, &out_labels, out_sel as u32);
     group.add(&out_row);
 
+    let fg_active_init = initial.output != FrameGenOutput::Disabled;
+
     let route_labels: Vec<String> = FrameGenRoute::ALL
         .iter()
         .map(|r| r.display_name().to_string())
@@ -1725,6 +1737,7 @@ pub fn show_frame_gen_dialog(
         .position(|r| *r == initial.route)
         .unwrap_or(0);
     let route_row = build_clean_combo_row("FG Input", None, &route_labels, route_sel as u32);
+    route_row.set_visible(fg_active_init);
     group.add(&route_row);
 
     let mult_labels: Vec<String> = FrameGenMultiplier::ALL
@@ -1736,6 +1749,7 @@ pub fn show_frame_gen_dialog(
         .position(|m| *m == initial.multiplier)
         .unwrap_or(0);
     let mult_row = build_clean_combo_row("FG Multiplier", None, &mult_labels, mult_sel as u32);
+    mult_row.set_visible(fg_active_init);
     group.add(&mult_row);
 
     page.add(&group);
@@ -1744,9 +1758,14 @@ pub fn show_frame_gen_dialog(
 
     {
         let st = state.clone();
+        let rr = route_row.clone();
+        let mr = mult_row.clone();
         out_row.connect_selected_notify(move |combo| {
             if let Some(o) = FrameGenOutput::ALL.get(combo.selected() as usize) {
                 st.borrow_mut().output = *o;
+                let active = *o != FrameGenOutput::Disabled;
+                rr.set_visible(active);
+                mr.set_visible(active);
             }
         });
     }
@@ -1983,7 +2002,7 @@ pub fn show_shortcut_key_dialog(
 fn show_import_local_dialog(ctrl: &Rc<AppController>, is_fsr4: bool) {
     let dialog = gtk::FileDialog::builder()
         .title(if is_fsr4 {
-            "Select Local FSR 4 DLL or Archive (.dll / .7z / .zip)"
+            "Select Local FSR4 DLL or Archive (.dll / .7z / .zip)"
         } else {
             "Select Local OptiScaler Archive (.7z / .zip)"
         })
@@ -2080,7 +2099,7 @@ fn build_optiscaler_version_choices(
     });
 
     ids.push("none".to_string());
-    labels.push("None (FSR 4 Swap Only)".to_string());
+    labels.push("None (FSR4 Swap Only)".to_string());
 
     let downloaded = list_downloaded_optiscaler_tags(data_root, channel);
     for entry in catalog.channel_entries(channel) {

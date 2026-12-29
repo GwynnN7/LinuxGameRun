@@ -79,7 +79,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         ctrl,
         OptionCategory::Wrapper,
         "Wrappers",
-        "Command wrappers executed around the game (e.g. App2Unit, Gamescope, MangoHud). Use ↑ / ↓ to control execution order.",
+        "Command wrappers run around the game. Use ↑ / ↓ to reorder.",
         "Add Wrapper",
         "No wrappers defined yet",
         "Click \"Add Wrapper\" above to create a command wrapper.",
@@ -92,10 +92,10 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         ctrl,
         OptionCategory::Environment,
         "Environment",
-        "Environment variable toggles and choices (e.g. Wayland, HDR, Zink, Latency Layer). Use ↑ / ↓ to reorder.",
+        "Environment variable toggles and choices. Use ↑ / ↓ to reorder.",
         "Add Environment",
         "No environment options defined yet",
-        "Click \"Add Environment\" above to create an environment variable toggle or choice.",
+        "Click \"Add Environment\" above to create an environment option.",
         env_opts,
     );
     page.add(&env_group);
@@ -105,10 +105,10 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
         ctrl,
         OptionCategory::GameArg,
         "Game Arguments",
-        "Arguments appended after the game executable / %command% (e.g. -vulkan, -dx12, --skip-intro). Use ↑ / ↓ to reorder.",
+        "Arguments appended after %command%. Use ↑ / ↓ to reorder.",
         "Add Argument",
         "No game arguments defined yet",
-        "Click \"Add Argument\" above to create a reusable game argument toggle or choice.",
+        "Click \"Add Argument\" above to create a game argument option.",
         game_args,
     );
     page.add(&args_group);
@@ -813,17 +813,19 @@ fn build_wrapper_editor_page(
                 trigger_rebuild.clone(),
             ));
 
-            args_group.add(&build_inject_args_expander(
-                "Inject Into Another Wrapper",
-                &snap.inject_args,
-                wrapper_targets,
-                &snap.id,
-                {
-                    let d = draft.clone();
-                    Rc::new(move |inj| d.borrow_mut().inject_args = inj)
-                },
-                trigger_rebuild.clone(),
-            ));
+            let has_other_wrappers = wrapper_targets.iter().any(|id| id != &snap.id);
+            if has_other_wrappers || snap.inject_args.is_some() {
+                args_group.add(&build_inject_args_expander(
+                    "Inject Into Another Wrapper",
+                    &snap.inject_args,
+                    wrapper_targets,
+                    &snap.id,
+                    {
+                        let d = draft.clone();
+                        Rc::new(move |inj| d.borrow_mut().inject_args = inj)
+                    },
+                ));
+            }
             page.add(&args_group);
 
             let extra_env_group = adw::PreferencesGroup::builder()
@@ -918,7 +920,8 @@ fn build_environment_editor_page(
                 trigger_rebuild.clone(),
             ));
 
-            if !wrapper_targets.is_empty() || snap.inject_args.is_some() {
+            let has_other_wrappers = wrapper_targets.iter().any(|id| id != &snap.id);
+            if has_other_wrappers || snap.inject_args.is_some() {
                 env_group.add(&build_inject_args_expander(
                     "Inject Wrapper Arguments",
                     &snap.inject_args,
@@ -928,7 +931,6 @@ fn build_environment_editor_page(
                         let d = draft.clone();
                         Rc::new(move |inj| d.borrow_mut().inject_args = inj)
                     },
-                    trigger_rebuild.clone(),
                 ));
             }
 
@@ -1030,14 +1032,10 @@ fn build_choices_group(
 ) -> adw::PreferencesGroup {
     let description = match category {
         OptionCategory::Wrapper => {
-            "Define each selectable choice, its wrapper slot, arguments, and optional injection."
+            "Configure each choice."
         }
-        OptionCategory::Environment => {
-            "Define each selectable choice and the environment variables it exports."
-        }
-        OptionCategory::GameArg => {
-            "Define each selectable choice and the arguments appended after %command%."
-        }
+        OptionCategory::Environment => "Configure each choice's environment variables.",
+        OptionCategory::GameArg => "Configure each choice's arguments appended after %command%.",
     };
     let choices_group = adw::PreferencesGroup::builder()
         .title("Choices")
@@ -1139,22 +1137,8 @@ fn build_choices_group(
             exp.add_suffix(&del_btn);
         }
 
-        let cid_row = adw::EntryRow::builder()
-            .title("Choice ID")
-            .text(&choice.id)
-            .build();
-        {
-            let d = draft.clone();
-            cid_row.connect_changed(move |e| {
-                if let Some(c) = d.borrow_mut().choices.get_mut(idx) {
-                    c.id = e.text().to_string();
-                }
-            });
-        }
-        exp.add_row(&cid_row);
-
         let clbl_row = adw::EntryRow::builder()
-            .title("Label")
+            .title("Display Name")
             .text(&choice.label)
             .build();
         {
@@ -1166,6 +1150,20 @@ fn build_choices_group(
             });
         }
         exp.add_row(&clbl_row);
+
+        let cid_row = adw::EntryRow::builder()
+            .title("ID")
+            .text(&choice.id)
+            .build();
+        {
+            let d = draft.clone();
+            cid_row.connect_changed(move |e| {
+                if let Some(c) = d.borrow_mut().choices.get_mut(idx) {
+                    c.id = e.text().to_string();
+                }
+            });
+        }
+        exp.add_row(&cid_row);
 
         let cflag_row = adw::EntryRow::builder()
             .title("CLI Flag (optional)")
@@ -1214,67 +1212,72 @@ fn build_choices_group(
                     target_items.push(oid.clone());
                 }
             }
-            let t_refs: Vec<&str> = target_items.iter().map(String::as_str).collect();
-            let cur_target = choice
-                .inject_args
-                .as_ref()
-                .map(|i| i.target.as_str())
-                .unwrap_or("");
-            let sel_t = target_items
-                .iter()
-                .position(|id| id == cur_target)
-                .unwrap_or(0);
-            let inj_target_row = adw::ComboRow::builder()
-                .title("Inject Target")
-                .model(&gtk::StringList::new(&t_refs))
-                .selected(sel_t as u32)
-                .build();
-            {
-                let d = draft.clone();
-                let items = target_items.clone();
-                inj_target_row.connect_selected_notify(move |combo| {
-                    let sel = combo.selected() as usize;
-                    if let Some(c) = d.borrow_mut().choices.get_mut(idx) {
-                        if sel == 0 {
-                            c.inject_args = None;
-                        } else if let Some(target) = items.get(sel) {
-                            let existing_args = c
-                                .inject_args
-                                .as_ref()
-                                .map(|i| i.args.clone())
-                                .unwrap_or_default();
-                            c.inject_args = Some(InjectArgs {
-                                target: target.clone(),
-                                args: existing_args,
-                            });
-                        }
-                    }
-                });
-            }
-            exp.add_row(&inj_target_row);
+            if target_items.len() > 1 || choice.inject_args.is_some() {
+                let t_refs: Vec<&str> = target_items.iter().map(String::as_str).collect();
+                let cur_target = choice
+                    .inject_args
+                    .as_ref()
+                    .map(|i| i.target.as_str())
+                    .unwrap_or("");
+                let sel_t = target_items
+                    .iter()
+                    .position(|id| id == cur_target)
+                    .unwrap_or(0);
+                let inj_target_row = adw::ComboRow::builder()
+                    .title("Inject Target")
+                    .model(&gtk::StringList::new(&t_refs))
+                    .selected(sel_t as u32)
+                    .build();
 
-            let cur_inj_args = choice
-                .inject_args
-                .as_ref()
-                .map(|i| i.args.join(" "))
-                .unwrap_or_default();
-            let inj_args_row = adw::EntryRow::builder()
-                .title("Injected Arguments (space-separated)")
-                .text(&cur_inj_args)
-                .build();
-            {
-                let d = draft.clone();
-                inj_args_row.connect_changed(move |e| {
-                    let toks: Vec<String> =
-                        e.text().split_whitespace().map(ToOwned::to_owned).collect();
-                    if let Some(c) = d.borrow_mut().choices.get_mut(idx)
-                        && let Some(inj) = c.inject_args.as_mut()
-                    {
-                        inj.args = toks;
-                    }
-                });
+                let cur_inj_args = choice
+                    .inject_args
+                    .as_ref()
+                    .map(|i| i.args.join(" "))
+                    .unwrap_or_default();
+                let inj_args_row = adw::EntryRow::builder()
+                    .title("Injected Arguments (space-separated)")
+                    .text(&cur_inj_args)
+                    .visible(sel_t != 0)
+                    .build();
+                {
+                    let d = draft.clone();
+                    let items = target_items.clone();
+                    let args_row_c = inj_args_row.clone();
+                    inj_target_row.connect_selected_notify(move |combo| {
+                        let sel = combo.selected() as usize;
+                        args_row_c.set_visible(sel != 0);
+                        if let Some(c) = d.borrow_mut().choices.get_mut(idx) {
+                            if sel == 0 {
+                                c.inject_args = None;
+                            } else if let Some(target) = items.get(sel) {
+                                let existing_args = c
+                                    .inject_args
+                                    .as_ref()
+                                    .map(|i| i.args.clone())
+                                    .unwrap_or_default();
+                                c.inject_args = Some(InjectArgs {
+                                    target: target.clone(),
+                                    args: existing_args,
+                                });
+                            }
+                        }
+                    });
+                }
+                {
+                    let d = draft.clone();
+                    inj_args_row.connect_changed(move |e| {
+                        let toks: Vec<String> =
+                            e.text().split_whitespace().map(ToOwned::to_owned).collect();
+                        if let Some(c) = d.borrow_mut().choices.get_mut(idx)
+                            && let Some(inj) = c.inject_args.as_mut()
+                        {
+                            inj.args = toks;
+                        }
+                    });
+                }
+                exp.add_row(&inj_target_row);
+                exp.add_row(&inj_args_row);
             }
-            exp.add_row(&inj_args_row);
         }
 
         if category == OptionCategory::GameArg {
@@ -1391,7 +1394,6 @@ fn build_inject_args_expander(
     wrapper_targets: &[String],
     self_id: &str,
     on_change: Rc<dyn Fn(Option<InjectArgs>)>,
-    on_rebuild: Rc<dyn Fn()>,
 ) -> adw::ExpanderRow {
     let state = Rc::new(RefCell::new(current.clone()));
     let subtitle = match current {
@@ -1419,36 +1421,46 @@ fn build_inject_args_expander(
         .model(&gtk::StringList::new(&refs))
         .selected(sel as u32)
         .build();
+
+    let initial_args = current
+        .as_ref()
+        .map(|i| i.args.join(" "))
+        .unwrap_or_default();
+    let args_row = adw::EntryRow::builder()
+        .title("Injected Arguments (space-separated)")
+        .text(&initial_args)
+        .visible(sel != 0)
+        .build();
+
     {
         let st = state.clone();
         let cb = on_change.clone();
-        let reb = on_rebuild.clone();
         let items = target_items.clone();
+        let args_c = args_row.clone();
+        let exp_c = exp.clone();
         target_row.connect_selected_notify(move |combo| {
             let idx = combo.selected() as usize;
             let next = if idx == 0 {
                 None
             } else {
                 let target = items.get(idx).cloned().unwrap_or_default();
-                let args = st
-                    .borrow()
-                    .as_ref()
-                    .map(|i| i.args.clone())
-                    .unwrap_or_default();
+                let args: Vec<String> = args_c
+                    .text()
+                    .split_whitespace()
+                    .map(ToOwned::to_owned)
+                    .collect();
                 Some(InjectArgs { target, args })
             };
+            args_c.set_visible(next.is_some());
+            exp_c.set_subtitle(&match &next {
+                Some(inj) if !inj.target.is_empty() => esc(&format!("Injects into {}", inj.target)),
+                _ => esc("Disabled"),
+            });
             *st.borrow_mut() = next.clone();
             cb(next);
-            reb();
         });
     }
-    exp.add_row(&target_row);
-
-    if let Some(inj) = current {
-        let args_row = adw::EntryRow::builder()
-            .title("Injected Arguments (space-separated)")
-            .text(inj.args.join(" "))
-            .build();
+    {
         let st = state.clone();
         let cb = on_change.clone();
         args_row.connect_changed(move |e| {
@@ -1462,8 +1474,10 @@ fn build_inject_args_expander(
             };
             cb(next);
         });
-        exp.add_row(&args_row);
     }
+
+    exp.add_row(&target_row);
+    exp.add_row(&args_row);
 
     exp
 }

@@ -1,14 +1,14 @@
-# ProtonLaunchOptions
+# LinuxGameRun
 
-A standalone, fully data-driven Linux game launch wrapper (`gamerun`) and native desktop GUI (`gamerun-gui`) built in Rust.
+A standalone, fully data-driven Linux game launch wrapper (`gamerun`) and native desktop GUI (`gamerun-gui`) built in Rust — combining dynamic launch options, presets, lifecycle hooks, OptiScaler/FSR4 management, and Proton version management for Steam, Heroic, and custom games.
 
 **Zero hard-coded options:** every wrapper binary, toggle, choice, environment variable, dynamic CLI flag, preset, and session rule lives in `~/.config/gamerun/config.toml` and is editable directly from `gamerun-gui`.
 
 ## Workspace Layout
 
-- `crates/gamerun-core` — TOML config schema (`schema_version = 1`) & atomic persistence, option/preset/override/session-rule resolution engine, 5-slot command pipeline, placeholder expansion (`{home}`, `{monitor_hz}`, `{injected_args}`), dynamic CLI flag parser, and Steam / Heroic / Custom library discovery (plus safe `localconfig.vdf` patching).
-- `crates/gamerun-cli` (`gamerun`) — Fast launcher wrapper linking zero GUI libraries; resolves the command, writes `~/.local/state/gamerun/last_launch.log`, and replaces itself via `exec()`.
-- `crates/gamerun-gui` (`gamerun-gui`) — Native Linux desktop GUI built with **GTK4 + Libadwaita** (`io.github.gwynnn7.ProtonLaunchOptions`).
+- `crates/gamerun-core` — TOML config schema (`schema_version = 1`) & atomic persistence, option/preset/override/session-rule resolution engine, 5-slot command pipeline, placeholder expansion (`{home}`, `{monitor_hz}`, `{injected_args}`), dynamic CLI flag parser, OptiScaler/FSR4 & Proton version managers, and Steam / Heroic / Custom library discovery (plus safe `localconfig.vdf` & `config.vdf` patching).
+- `crates/gamerun-cli` (`gamerun`) — Fast launcher wrapper linking zero GUI or networking libraries; resolves the command, writes `~/.local/state/gamerun/last_launch.log`, and replaces itself via `exec()`.
+- `crates/gamerun-gui` (`gamerun-gui`) — Native Linux desktop GUI built with **GTK4 + Libadwaita** (`io.github.gwynnn7.LinuxGameRun`).
 - `assets/` — FreeDesktop launcher entry (`gamerun-gui.desktop`) and scalable SVG app icon (`gamerun-gui.svg`).
 
 ## Installation

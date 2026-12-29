@@ -549,7 +549,7 @@ impl RuntimeContext {
         let env_vars: BTreeMap<String, String> = std::env::vars().collect();
         Self {
             env_vars,
-            monitor_hz_provider: Box::new(detect_hyprland_monitor_hz),
+            monitor_hz_provider: Box::new(detect_monitor_hz),
         }
     }
 
@@ -1152,6 +1152,65 @@ fn resolve_hooks(
     (resolved_hooks, hooks)
 }
 
+/// Detects the active/focused monitor's refresh rate across major Linux compositors and X11:
+/// Hyprland (`hyprctl`) -> Sway (`swaymsg`) -> Niri (`niri`) -> KDE Plasma (`kscreen-doctor`)
+/// -> wlroots (`wlr-randr`) -> X11/XWayland (`xrandr`). Returns `None` if all probes fail
+/// (caller falls back to `DEFAULT_MONITOR_HZ`).
+pub fn detect_monitor_hz() -> Option<u32> {
+    let has_env = |k: &str| std::env::var(k).is_ok_and(|v| !v.trim().is_empty());
+    let desktop = std::env::var("XDG_CURRENT_DESKTOP")
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+
+    // 1. Hyprland
+    if has_env("HYPRLAND_INSTANCE_SIGNATURE")
+        && let Some(hz) = detect_hyprland_monitor_hz()
+    {
+        return Some(hz);
+    }
+
+    // 2. Sway
+    if has_env("SWAYSOCK")
+        && let Some(hz) = detect_sway_monitor_hz()
+    {
+        return Some(hz);
+    }
+
+    // 3. Niri
+    if has_env("NIRI_SOCKET")
+        && let Some(hz) = detect_niri_monitor_hz()
+    {
+        return Some(hz);
+    }
+
+    // 4. KDE Plasma (kscreen-doctor)
+    if desktop.contains("kde")
+        && let Some(hz) = detect_kscreen_monitor_hz()
+    {
+        return Some(hz);
+    }
+
+    // 5. Generic wlroots Wayland (wlr-randr)
+    if has_env("WAYLAND_DISPLAY")
+        && let Some(hz) = detect_wlr_randr_monitor_hz()
+    {
+        return Some(hz);
+    }
+
+    // 6. X11 / XWayland (xrandr) — also covers GNOME Wayland (via XWayland), XFCE, i3, Cinnamon
+    if has_env("DISPLAY")
+        && let Some(hz) = detect_xrandr_monitor_hz()
+    {
+        return Some(hz);
+    }
+
+    // 7. Last-resort probes if session env vars were stripped
+    detect_hyprland_monitor_hz()
+        .or_else(detect_kscreen_monitor_hz)
+        .or_else(detect_wlr_randr_monitor_hz)
+        .or_else(detect_xrandr_monitor_hz)
+}
+
 pub fn detect_hyprland_monitor_hz() -> Option<u32> {
     let output = Command::new("hyprctl")
         .args(["monitors", "-j"])
@@ -1162,6 +1221,57 @@ pub fn detect_hyprland_monitor_hz() -> Option<u32> {
     }
     let stdout = String::from_utf8(output.stdout).ok()?;
     parse_hyprctl_monitors_hz(&stdout)
+}
+
+fn detect_sway_monitor_hz() -> Option<u32> {
+    let output = Command::new("swaymsg")
+        .args(["-t", "get_outputs"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    parse_swaymsg_outputs_hz(&stdout)
+}
+
+fn detect_niri_monitor_hz() -> Option<u32> {
+    let output = Command::new("niri")
+        .args(["msg", "-j", "focused-output"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    parse_niri_output_hz(&stdout)
+}
+
+fn detect_kscreen_monitor_hz() -> Option<u32> {
+    let output = Command::new("kscreen-doctor").arg("-j").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    parse_kscreen_doctor_hz(&stdout)
+}
+
+fn detect_wlr_randr_monitor_hz() -> Option<u32> {
+    let output = Command::new("wlr-randr").arg("--json").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    parse_wlr_randr_hz(&stdout)
+}
+
+fn detect_xrandr_monitor_hz() -> Option<u32> {
+    let output = Command::new("xrandr").arg("--current").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8(output.stdout).ok()?;
+    parse_xrandr_hz(&stdout)
 }
 
 /// Parses `hyprctl monitors -j` output and extracts the focused monitor's `refreshRate`
@@ -1177,6 +1287,127 @@ pub fn parse_hyprctl_monitors_hz(json: &str) -> Option<u32> {
         return None;
     }
     Some(rate.round() as u32)
+}
+
+/// Parses `swaymsg -t get_outputs` JSON (`current_mode.refresh` is in millihertz).
+pub fn parse_swaymsg_outputs_hz(json: &str) -> Option<u32> {
+    let outputs: serde_json::Value = serde_json::from_str(json).ok()?;
+    let arr = outputs.as_array()?;
+    let target = arr
+        .iter()
+        .find(|o| o.get("focused").and_then(|v| v.as_bool()) == Some(true))
+        .or_else(|| {
+            arr.iter()
+                .find(|o| o.get("active").and_then(|v| v.as_bool()) == Some(true))
+        })?;
+    let mhz = target.get("current_mode")?.get("refresh")?.as_f64()?;
+    if !mhz.is_finite() || mhz <= 0.0 {
+        return None;
+    }
+    let hz = if mhz > 1000.0 { mhz / 1000.0 } else { mhz };
+    Some(hz.round() as u32)
+}
+
+/// Parses `niri msg -j focused-output` JSON (`modes[current_mode].refresh_rate` is in millihertz).
+pub fn parse_niri_output_hz(json: &str) -> Option<u32> {
+    let val: serde_json::Value = serde_json::from_str(json).ok()?;
+    let idx = val.get("current_mode")?.as_u64()? as usize;
+    let modes = val.get("modes")?.as_array()?;
+    let mhz = modes.get(idx)?.get("refresh_rate")?.as_f64()?;
+    if !mhz.is_finite() || mhz <= 0.0 {
+        return None;
+    }
+    let hz = if mhz > 1000.0 { mhz / 1000.0 } else { mhz };
+    Some(hz.round() as u32)
+}
+
+/// Parses `kscreen-doctor -j` JSON (KDE Plasma), preferring the primary/priority-1 enabled output.
+pub fn parse_kscreen_doctor_hz(json: &str) -> Option<u32> {
+    let val: serde_json::Value = serde_json::from_str(json).ok()?;
+    let outputs = val.get("outputs")?.as_array()?;
+    let is_enabled = |o: &&serde_json::Value| o.get("enabled").and_then(|v| v.as_bool()) == Some(true);
+    let target = outputs
+        .iter()
+        .find(|o| {
+            is_enabled(o)
+                && (o.get("primary").and_then(|v| v.as_bool()) == Some(true)
+                    || o.get("priority").and_then(|v| v.as_u64()) == Some(1))
+        })
+        .or_else(|| outputs.iter().find(is_enabled))?;
+
+    let cur_id = target.get("currentModeId")?;
+    let cur_id_str = cur_id
+        .as_str()
+        .map(ToOwned::to_owned)
+        .or_else(|| cur_id.as_u64().map(|n| n.to_string()))?;
+
+    let modes = target.get("modes")?.as_array()?;
+    let mode = modes.iter().find(|m| {
+        m.get("id")
+            .and_then(|id| {
+                id.as_str()
+                    .map(ToOwned::to_owned)
+                    .or_else(|| id.as_u64().map(|n| n.to_string()))
+            })
+            .is_some_and(|s| s == cur_id_str)
+    })?;
+
+    let rate = mode.get("refreshRate")?.as_f64()?;
+    if !rate.is_finite() || rate <= 0.0 {
+        return None;
+    }
+    Some(rate.round() as u32)
+}
+
+/// Parses `wlr-randr --json` output, returning the current mode's refresh rate on the first enabled output.
+pub fn parse_wlr_randr_hz(json: &str) -> Option<u32> {
+    let outputs: serde_json::Value = serde_json::from_str(json).ok()?;
+    let arr = outputs.as_array()?;
+    let enabled = arr
+        .iter()
+        .find(|o| o.get("enabled").and_then(|v| v.as_bool()) == Some(true))?;
+    let modes = enabled.get("modes")?.as_array()?;
+    let cur = modes
+        .iter()
+        .find(|m| m.get("current").and_then(|v| v.as_bool()) == Some(true))?;
+    let rate = cur.get("refresh")?.as_f64()?;
+    if !rate.is_finite() || rate <= 0.0 {
+        return None;
+    }
+    Some(rate.round() as u32)
+}
+
+/// Parses `xrandr --current` text output, preferring the active (`*`) refresh rate on the `primary` output.
+pub fn parse_xrandr_hz(output: &str) -> Option<u32> {
+    let mut in_primary = false;
+    let mut fallback_hz: Option<u32> = None;
+
+    for line in output.lines() {
+        if !line.starts_with(' ') && !line.starts_with('\t') {
+            in_primary = line.contains(" connected ") && line.contains(" primary ");
+            continue;
+        }
+        for tok in line.split_whitespace().skip(1) {
+            if !tok.contains('*') {
+                continue;
+            }
+            let num_str = tok.trim_end_matches(|c| c == '*' || c == '+');
+            if let Ok(rate) = num_str.parse::<f64>()
+                && rate.is_finite()
+                && rate > 0.0
+            {
+                let hz = rate.round() as u32;
+                if in_primary {
+                    return Some(hz);
+                }
+                if fallback_hz.is_none() {
+                    fallback_hz = Some(hz);
+                }
+            }
+        }
+    }
+
+    fallback_hz
 }
 
 /// Appends a launch summary entry to `log_path`, keeping at most `MAX_LOG_ENTRIES` launches.

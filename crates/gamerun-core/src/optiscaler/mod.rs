@@ -193,7 +193,7 @@ impl OutputUpscaler {
             Self::Default => "Default (Auto)",
             Self::Fsr2 => "FSR 2",
             Self::Fsr3 => "FSR 3",
-            Self::Fsr4 => "FSR 4",
+            Self::Fsr4 => "FSR4",
             Self::XeSS => "XeSS",
             Self::Dlss => "DLSS",
         }
@@ -1063,12 +1063,12 @@ impl ResolvedOptiScalerConfig {
         !is_none_str(&self.version)
     }
 
-    /// True when an FSR 4 DLL swap is selected.
+    /// True when an FSR4 DLL swap is selected.
     pub fn uses_fsr4_swap(&self) -> bool {
         !is_none_str(&self.fsr4_version)
     }
 
-    /// True when only FSR 4 DLLs are swapped without installing OptiScaler.
+    /// True when only FSR4 DLLs are swapped without installing OptiScaler.
     pub fn is_fsr4_swap_only(&self) -> bool {
         !self.uses_optiscaler() && self.uses_fsr4_swap()
     }

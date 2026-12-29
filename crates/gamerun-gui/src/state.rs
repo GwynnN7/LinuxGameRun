@@ -2,6 +2,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use adw::prelude::*;
 use gamerun_core::config::{
@@ -25,6 +27,7 @@ pub enum ActiveView {
     LifecycleHooks,
     SessionRules,
     OptiScaler,
+    Proton,
     Game(String),
 }
 
@@ -53,6 +56,9 @@ pub struct AppState {
     pub preview_session: Option<String>,
     pub selected_preset_id: Option<String>,
     pub selected_session_id: String,
+    pub selected_proton_target: Option<String>,
+    pub selected_proton_source: String,
+    pub proton_install_as_latest: bool,
     pub heroic_banner_dismissed: bool,
     pub cover_pixbufs: HashMap<PathBuf, gdk_pixbuf::Pixbuf>,
 }
@@ -87,6 +93,9 @@ impl AppState {
                 preview_session,
                 selected_preset_id,
                 selected_session_id: STEAMOS_SESSION_ID.to_string(),
+                selected_proton_target: None,
+                selected_proton_source: gamerun_core::proton::SOURCE_ID_GE_PROTON.to_string(),
+                proton_install_as_latest: true,
                 heroic_banner_dismissed: false,
                 cover_pixbufs: HashMap::new(),
             },
@@ -179,9 +188,10 @@ impl AppState {
                     "Session override"
                 },
             ),
-            ActiveView::ManageOptions | ActiveView::LifecycleHooks | ActiveView::OptiScaler => {
-                ("gamerun %command%".to_string(), "Default preset")
-            }
+            ActiveView::ManageOptions
+            | ActiveView::LifecycleHooks
+            | ActiveView::OptiScaler
+            | ActiveView::Proton => ("gamerun %command%".to_string(), "Default preset"),
         }
     }
 
@@ -208,7 +218,8 @@ impl AppState {
             ActiveView::ManageOptions
             | ActiveView::SessionRules
             | ActiveView::LifecycleHooks
-            | ActiveView::OptiScaler => {}
+            | ActiveView::OptiScaler
+            | ActiveView::Proton => {}
         }
 
         let ctx = RuntimeContext::from_system_env();
@@ -241,6 +252,8 @@ pub struct AppController {
     pub activity_spinner: gtk::Spinner,
     pub activity_label: gtk::Label,
     pub activity_progress: gtk::ProgressBar,
+    pub activity_cancel_btn: gtk::Button,
+    pub activity_cancel_flag: RefCell<Option<Arc<AtomicBool>>>,
     pub activity_count: Cell<usize>,
     pub activity_pulse_active: Cell<bool>,
 
@@ -294,6 +307,26 @@ impl AppController {
         }
     }
 
+    /// Shows the top activity/progress strip for a cancellable background task.
+    pub fn begin_cancellable_activity(
+        self: &Rc<Self>,
+        message: &str,
+        cancel_flag: Arc<AtomicBool>,
+    ) {
+        *self.activity_cancel_flag.borrow_mut() = Some(cancel_flag);
+        self.activity_cancel_btn.set_sensitive(true);
+        self.activity_cancel_btn.set_visible(true);
+        self.begin_activity(message);
+    }
+
+    pub fn cancel_active_activity(&self) {
+        if let Some(flag) = self.activity_cancel_flag.borrow().as_ref() {
+            flag.store(true, Ordering::Relaxed);
+            self.activity_cancel_btn.set_sensitive(false);
+            self.activity_label.set_label("Cancelling…");
+        }
+    }
+
     /// Marks one background task complete; hides the progress strip once all tasks finish.
     pub fn end_activity(&self) {
         let next = self.activity_count.get().saturating_sub(1);
@@ -302,6 +335,9 @@ impl AppController {
             self.activity_pulse_active.set(false);
             self.activity_spinner.stop();
             self.activity_progress.set_fraction(0.0);
+            self.activity_cancel_btn.set_visible(false);
+            self.activity_cancel_btn.set_sensitive(true);
+            *self.activity_cancel_flag.borrow_mut() = None;
             self.activity_revealer.set_reveal_child(false);
         }
     }
@@ -400,6 +436,12 @@ impl AppController {
             ActiveView::OptiScaler => {
                 self.sidebar_games_list.unselect_all();
                 if let Some(row) = self.sidebar_nav_list.row_at_index(4) {
+                    self.sidebar_nav_list.select_row(Some(&row));
+                }
+            }
+            ActiveView::Proton => {
+                self.sidebar_games_list.unselect_all();
+                if let Some(row) = self.sidebar_nav_list.row_at_index(5) {
                     self.sidebar_nav_list.select_row(Some(&row));
                 }
             }
@@ -510,6 +552,13 @@ impl AppController {
                 let widget = views::optiscaler::build(self);
                 self.content_bin.set_child(Some(&widget));
             }
+            ActiveView::Proton => {
+                self.content_title.set_title("Proton Versions");
+                self.content_title
+                    .set_subtitle("Download, manage, and assign Steam & Heroic Proton builds");
+                let widget = views::proton::build(self);
+                self.content_bin.set_child(Some(&widget));
+            }
             ActiveView::Game(key) => {
                 let title = {
                     let st = self.state.borrow();
@@ -577,7 +626,9 @@ impl AppController {
 }
 
 fn find_scrolled_window(widget: &gtk::Widget) -> Option<gtk::ScrolledWindow> {
-    if let Some(sw) = widget.downcast_ref::<gtk::ScrolledWindow>() {
+    if let Some(sw) = widget.downcast_ref::<gtk::ScrolledWindow>()
+        && sw.vscrollbar_policy() != gtk::PolicyType::Never
+    {
         return Some(sw.clone());
     }
     let mut child = widget.first_child();

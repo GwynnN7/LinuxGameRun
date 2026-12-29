@@ -24,6 +24,9 @@ sha2 = "0.10"
 ureq = { version = "3", default-features = true }
 sevenz-rust2 = "0.19"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+tar = "0.4"
+flate2 = "1"
+lzma-rust2 = { version = "0.15", default-features = false, features = ["std", "xz"] }
 gtk4 = { version = "0.11", features = ["v4_16"] }
 libadwaita = { version = "0.9", features = ["v1_6"] }
 tempfile = "3.27"

@@ -34,7 +34,7 @@ pub fn create_sidebar() -> SidebarWidgets {
 
     let header = adw::HeaderBar::builder()
         .show_end_title_buttons(false)
-        .title_widget(&adw::WindowTitle::new("ProtonLaunchOptions", ""))
+        .title_widget(&adw::WindowTitle::new("LinuxGameRun", ""))
         .build();
 
     let refresh_btn = gtk::Button::builder()
@@ -63,6 +63,7 @@ pub fn create_sidebar() -> SidebarWidgets {
         ("system-run-symbolic", "Manage Hooks"),
         ("video-display-symbolic", "Session Rules"),
         ("applications-graphics-symbolic", "OptiScaler"),
+        ("applications-system-symbolic", "Proton Versions"),
     ] {
         let row_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
         row_box.set_margin_top(6);
@@ -187,7 +188,7 @@ pub fn create_sidebar() -> SidebarWidgets {
     toolbar_view.set_content(Some(&root_box));
 
     let page = adw::NavigationPage::builder()
-        .title("ProtonLaunchOptions")
+        .title("LinuxGameRun")
         .child(&toolbar_view)
         .build();
 
@@ -222,6 +223,7 @@ pub fn wire_sidebar_signals(ctrl: &Rc<AppController>, w: &SidebarWidgets) {
             2 => ActiveView::LifecycleHooks,
             3 => ActiveView::SessionRules,
             4 => ActiveView::OptiScaler,
+            5 => ActiveView::Proton,
             _ => return,
         };
         c.navigate_to(view);

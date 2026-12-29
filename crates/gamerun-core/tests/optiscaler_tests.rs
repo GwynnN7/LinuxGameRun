@@ -224,7 +224,7 @@ fn full_install_casing_fix_reshade_preserve_update_and_clean_uninstall() {
     )
     .unwrap();
 
-    // Populate a cached FSR 4 INT8 build.
+    // Populate a cached FSR4 INT8 build.
     let fsr_dir = fsr4_cache_dir(&data_root, Fsr4Variant::Int8, "FSR_4.1.2");
     fs::create_dir_all(&fsr_dir).unwrap();
     fs::write(fsr_dir.join("amdxcffx64.dll"), b"NEW_FSR_4_1_2_INT8").unwrap();
@@ -265,7 +265,7 @@ fn full_install_casing_fix_reshade_preserve_update_and_clean_uninstall() {
     );
     // Linux casing fix created `D3D12_OptiScaler/D3D12Core.dll`.
     assert!(game_dir.join("D3D12_OptiScaler/D3D12Core.dll").is_file());
-    // FSR 4 DLL swapped.
+    // FSR4 DLL swapped.
     assert_eq!(
         fs::read(game_dir.join("amdxcffx64.dll")).unwrap(),
         b"NEW_FSR_4_1_2_INT8"

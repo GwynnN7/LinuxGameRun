@@ -17,7 +17,7 @@ use libadwaita as adw;
 
 use state::{ActiveView, AppController, AppState};
 
-pub const APP_ID: &str = "io.github.gwynnn7.ProtonLaunchOptions";
+pub const APP_ID: &str = "io.github.gwynnn7.LinuxGameRun";
 
 struct ErrorDialogArgs {
     title: String,
@@ -144,7 +144,7 @@ fn run_error_dialog(err_args: ErrorDialogArgs) -> glib::ExitCode {
         let toolbar = adw::ToolbarView::new();
         let header = adw::HeaderBar::builder()
             .title_widget(&adw::WindowTitle::new(
-                "ProtonLaunchOptions",
+                "LinuxGameRun",
                 "Launch Failed",
             ))
             .build();
@@ -215,7 +215,7 @@ fn run_error_dialog(err_args: ErrorDialogArgs) -> glib::ExitCode {
         let spacer = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         spacer.set_hexpand(true);
         let open_gui_btn = gtk::Button::builder()
-            .label("Open ProtonLaunchOptions")
+            .label("Open LinuxGameRun")
             .css_classes(["suggested-action"])
             .build();
         let close_btn = gtk::Button::with_label("Close");
@@ -230,7 +230,7 @@ fn run_error_dialog(err_args: ErrorDialogArgs) -> glib::ExitCode {
 
         let win = adw::ApplicationWindow::builder()
             .application(app)
-            .title("ProtonLaunchOptions — Launch Failed")
+            .title("LinuxGameRun — Launch Failed")
             .default_width(520)
             .resizable(true)
             .content(&toolbar)
@@ -357,8 +357,15 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .css_classes(["caption-heading"])
         .build();
+    let activity_cancel_btn = gtk::Button::builder()
+        .label("Cancel")
+        .visible(false)
+        .valign(gtk::Align::Center)
+        .css_classes(["flat", "destructive-action", "gamerun-filter-btn"])
+        .build();
     activity_row.append(&activity_spinner);
     activity_row.append(&activity_label);
+    activity_row.append(&activity_cancel_btn);
 
     let activity_progress = gtk::ProgressBar::builder()
         .hexpand(true)
@@ -402,7 +409,7 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
 
     let window = adw::ApplicationWindow::builder()
         .application(app)
-        .title("ProtonLaunchOptions")
+        .title("LinuxGameRun")
         .default_width(1180)
         .default_height(780)
         .content(&toast_overlay)
@@ -430,11 +437,18 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
         activity_spinner,
         activity_label,
         activity_progress,
+        activity_cancel_btn: activity_cancel_btn.clone(),
+        activity_cancel_flag: RefCell::new(None),
         activity_count: Cell::new(0),
         activity_pulse_active: Cell::new(false),
         last_rendered_view: RefCell::new(None),
         suppress_sidebar_select: Cell::new(false),
     });
+
+    {
+        let c = ctrl.clone();
+        activity_cancel_btn.connect_clicked(move |_| c.cancel_active_activity());
+    }
 
     // Wire Save button & window actions
     {

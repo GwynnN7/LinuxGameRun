@@ -314,7 +314,7 @@ pub fn build_managed_ini_patches(
     );
     push("Menu", "FGShortcutKey", normalize_shortcut(&keys.fg_toggle));
 
-    // 6. Optional legacy FSR 4 INT8 forcing keys (for non-RDNA4 GPUs)
+    // 6. Optional legacy FSR4 INT8 forcing keys (for non-RDNA4 GPUs)
     if cfg.fsr4_int8_force_fallback {
         push("FSR", "UpscalerIndex", "0");
         push("FSR", "Fsr4ForceModel", "2");

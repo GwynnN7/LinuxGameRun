@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
@@ -24,9 +24,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     // 1. Hook Catalog (mirrors Manage Options)
     let catalog_group = adw::PreferencesGroup::builder()
         .title("Hook Catalog")
-        .description(
-            "Define reusable start and stop lifecycle hooks, then enable or disable them per preset. Use ↑ / ↓ to reorder execution.",
-        )
+        .description("Reusable start and stop hooks toggled per preset. Use ↑ / ↓ to reorder.")
         .build();
 
     let new_btn = make_icon_label_button("list-add-symbolic", "New Hook");
@@ -54,9 +52,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     if total_hooks == 0 {
         let empty_row = adw::ActionRow::builder()
             .title("No hooks defined yet")
-            .subtitle(
-                "Click \"New Hook\" to create a reusable start/stop hook (e.g. LACT GPU profile or desktop Game Mode).",
-            )
+            .subtitle("Click \"New Hook\" above to create a reusable start/stop hook.")
             .subtitle_lines(2)
             .build();
         empty_row.set_sensitive(false);
@@ -176,7 +172,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let settings_group = adw::PreferencesGroup::builder()
         .title("Execution Settings")
         .description(
-            "Commands run sequentially when the first game launches and after the last active game exits. Failing or timed-out commands are skipped automatically.",
+            "Runs sequentially on first game launch and after the last game exits. Failed or timed-out commands are skipped.",
         )
         .build();
 
@@ -190,7 +186,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     );
     let delay_row = adw::SpinRow::builder()
         .title("End Delay (ms)")
-        .subtitle("Grace period before running On Game End hooks in case another game starts")
+        .subtitle("Grace period before running On Game End hooks")
         .subtitle_lines(2)
         .adjustment(&delay_adj)
         .digits(0)
@@ -222,7 +218,7 @@ pub fn build(ctrl: &Rc<AppController>) -> gtk::Widget {
     let timeout_row = adw::SpinRow::builder()
         .title("Per-Command Timeout (ms)")
         .subtitle(
-            "Max wait per command before killing and skipping (sudo prompts fail immediately)",
+            "Max time to wait before skipping the command (interactive prompts fail immediately)",
         )
         .subtitle_lines(2)
         .adjustment(&timeout_adj)
@@ -356,6 +352,7 @@ fn show_hook_editor_dialog(ctrl: &Rc<AppController>, initial: HookDef, is_new: b
 
     let original_id = initial.id.clone();
     let draft = Rc::new(RefCell::new(initial));
+    let id_manually_edited = Rc::new(Cell::new(!is_new));
     let content_bin = adw::Bin::new();
     let error_banner = adw::Banner::builder().revealed(false).build();
 
@@ -372,6 +369,7 @@ fn show_hook_editor_dialog(ctrl: &Rc<AppController>, initial: HookDef, is_new: b
         let rebuild_cell = rebuild_fn.clone();
         let draft_rc = draft.clone();
         let bin_rc = content_bin.clone();
+        let manual_rc = id_manually_edited.clone();
 
         let func: Rc<dyn Fn()> = Rc::new(move || {
             let trigger_rebuild: Rc<dyn Fn()> = {
@@ -386,7 +384,7 @@ fn show_hook_editor_dialog(ctrl: &Rc<AppController>, initial: HookDef, is_new: b
                 })
             };
 
-            let page = build_hook_editor_page(&draft_rc, trigger_rebuild);
+            let page = build_hook_editor_page(&draft_rc, &manual_rc, trigger_rebuild);
             bin_rc.set_child(Some(&page));
         });
 
@@ -457,33 +455,55 @@ fn show_hook_editor_dialog(ctrl: &Rc<AppController>, initial: HookDef, is_new: b
 
 fn build_hook_editor_page(
     draft: &Rc<RefCell<HookDef>>,
+    id_manually_edited: &Rc<Cell<bool>>,
     trigger_rebuild: Rc<dyn Fn()>,
 ) -> adw::PreferencesPage {
     let snap = draft.borrow().clone();
     let page = adw::PreferencesPage::new();
 
-    // 1. Identity & Metadata
+    // 1. Identity & Metadata (Display Name -> ID -> Description)
     let meta_group = adw::PreferencesGroup::builder().title("General").build();
-
-    let id_row = adw::EntryRow::builder()
-        .title("Hook ID")
-        .text(&snap.id)
-        .build();
-    {
-        let d = draft.clone();
-        id_row.connect_changed(move |e| d.borrow_mut().id = e.text().to_string());
-    }
-    meta_group.add(&id_row);
 
     let name_row = adw::EntryRow::builder()
         .title("Display Name")
         .text(&snap.name)
         .build();
+    let id_row = adw::EntryRow::builder()
+        .title("ID")
+        .text(&snap.id)
+        .build();
+
+    let suppress_id_mark = Rc::new(Cell::new(false));
     {
         let d = draft.clone();
-        name_row.connect_changed(move |e| d.borrow_mut().name = e.text().to_string());
+        let ir = id_row.clone();
+        let manual = id_manually_edited.clone();
+        let suppress = suppress_id_mark.clone();
+        name_row.connect_changed(move |e| {
+            let text = e.text().to_string();
+            d.borrow_mut().name = text.clone();
+            if !manual.get() {
+                let slug = gamerun_core::config::sanitize_slug(&text);
+                if !slug.is_empty() {
+                    suppress.set(true);
+                    ir.set_text(&slug);
+                    d.borrow_mut().id = slug;
+                    suppress.set(false);
+                }
+            }
+        });
     }
-    meta_group.add(&name_row);
+    {
+        let d = draft.clone();
+        let manual = id_manually_edited.clone();
+        let suppress = suppress_id_mark.clone();
+        id_row.connect_changed(move |e| {
+            if !suppress.get() {
+                manual.set(true);
+            }
+            d.borrow_mut().id = e.text().to_string();
+        });
+    }
 
     let desc_row = adw::EntryRow::builder()
         .title("Description")
@@ -496,6 +516,9 @@ fn build_hook_editor_page(
             d.borrow_mut().description = if t.trim().is_empty() { None } else { Some(t) };
         });
     }
+
+    meta_group.add(&name_row);
+    meta_group.add(&id_row);
     meta_group.add(&desc_row);
     page.add(&meta_group);
 
@@ -522,7 +545,7 @@ fn build_hook_editor_page(
     let cmds_group = adw::PreferencesGroup::builder()
         .title("Shell Commands")
         .description(
-            "Executed via `sh -c` in order. Placeholders supported: {home}, {session}, {game}.",
+            "Executed in order. Placeholders supported: {home}, {session}, {game}.",
         )
         .build();
 
