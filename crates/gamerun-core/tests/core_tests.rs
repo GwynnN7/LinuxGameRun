@@ -1390,3 +1390,84 @@ fn hook_game_overrides_cli_flags_and_cleanup() {
             .contains_key("gpu-lact")
     );
 }
+
+#[test]
+fn empty_launcher_game_entries_are_pruned_and_skipped_in_discovery() {
+    use gamerun_core::launchers::{CONFIGURED_NOT_INSTALLED_TAG, discover_all_games};
+
+    let toml_str = r#"
+schema_version = 1
+
+[presets.default]
+name = "Default"
+
+[presets.fps]
+name = "FPS"
+
+[games."steam:70"]
+name = "Half-Life"
+
+[games."heroic:GhostApp"]
+name = "Ghost Heroic Game"
+
+[games."steam:1091500"]
+name = "Cyberpunk 2077"
+preset = "fps"
+
+[games."custom:emu"]
+name = "My Emulator"
+"#;
+
+    let mut cfg = Config::from_toml_str(toml_str, Path::new("config.toml")).unwrap();
+    // Ghost entries with only a cached display name are pruned on load
+    assert!(!cfg.games.contains_key("steam:70"));
+    assert!(!cfg.games.contains_key("heroic:GhostApp"));
+    // Configured launcher games and custom games are preserved
+    assert!(cfg.games.contains_key("steam:1091500"));
+    assert!(cfg.games.contains_key("custom:emu"));
+
+    // Explicit prune_empty_game ignores cached name for steam/heroic, never prunes custom
+    cfg.games.insert(
+        "steam:70".to_string(),
+        GameConfig {
+            name: Some("Half-Life".to_string()),
+            ..Default::default()
+        },
+    );
+    assert!(cfg.games["steam:70"].has_no_settings());
+    assert!(!cfg.games["steam:70"].is_empty());
+    assert!(!cfg.prune_empty_game("custom:emu"));
+    assert!(cfg.games.contains_key("custom:emu"));
+
+    // discover_all_games skips in-memory name-only ghost entries even before pruning,
+    // while keeping uninstalled games that have real saved settings
+    let tmp = TempDir::new().unwrap();
+    let empty_steam = tmp.path().join("empty-steam");
+    let empty_heroic = tmp.path().join("empty-heroic");
+    fs::create_dir_all(&empty_steam).unwrap();
+    fs::create_dir_all(&empty_heroic).unwrap();
+    cfg.paths.steam_root = Some(empty_steam.to_string_lossy().into_owned());
+    cfg.paths.heroic_config = Some(empty_heroic.to_string_lossy().into_owned());
+    let report = discover_all_games(&cfg, None);
+    assert!(report.games.iter().all(|g| g.key != "steam:70"));
+    let cp = report
+        .games
+        .iter()
+        .find(|g| g.key == "steam:1091500")
+        .expect("configured uninstalled game should be listed");
+    assert!(cp.is_not_installed());
+    assert_eq!(cp.runner_tag.as_deref(), Some(CONFIGURED_NOT_INSTALLED_TAG));
+    let emu = report
+        .games
+        .iter()
+        .find(|g| g.key == "custom:emu")
+        .expect("custom game should be listed");
+    assert!(!emu.is_not_installed());
+
+    assert!(cfg.prune_empty_game("steam:70"));
+    assert!(!cfg.games.contains_key("steam:70"));
+
+    // Deleting the preset that was the game's only setting also prunes the launcher entry
+    assert!(cfg.delete_preset_and_cleanup("fps"));
+    assert!(!cfg.games.contains_key("steam:1091500"));
+}

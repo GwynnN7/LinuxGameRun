@@ -2134,8 +2134,8 @@ fn mutate_game_opti(
         if opti.is_empty() {
             entry.optiscaler = None;
         }
-        if launcher != LauncherKind::Custom && entry.override_count() == 0 && entry.is_empty() {
-            st.config.games.remove(game_key);
+        if launcher != LauncherKind::Custom {
+            st.config.prune_empty_game(game_key);
         }
     }
     ctrl.mark_dirty();

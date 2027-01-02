@@ -363,6 +363,7 @@ pub fn rebuild_games_list(ctrl: &Rc<AppController>) {
             .discovery
             .games
             .iter()
+            .filter(|g| !(g.is_not_installed() && !st.config.games.contains_key(&g.key)))
             .filter(|g| !(st.hide_steam_tools && g.is_tool))
             .filter(|g| match st.launcher_filter {
                 LauncherFilterChip::All => true,

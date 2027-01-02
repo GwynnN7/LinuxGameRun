@@ -83,7 +83,7 @@ impl AppState {
                 config_path,
                 config,
                 saved_snapshot,
-                auto_save: false,
+                auto_save: true,
                 discovery,
                 active_view: ActiveView::Presets,
                 launcher_filter: LauncherFilterChip::All,

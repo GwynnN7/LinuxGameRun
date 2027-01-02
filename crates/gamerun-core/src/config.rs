@@ -416,9 +416,10 @@ impl GameConfig {
             .filter(|s| !s.is_empty())
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.name.as_deref().is_none_or(|s| s.trim().is_empty())
-            && self.effective_preset().is_none()
+    /// Returns `true` if this game has no preset, overrides, custom additions, or OptiScaler
+    /// settings (ignoring a cached display `name`).
+    pub fn has_no_settings(&self) -> bool {
+        self.effective_preset().is_none()
             && self.custom_outer_wrappers.is_empty()
             && self.custom_inner_wrappers.is_empty()
             && self.custom_game_args.is_empty()
@@ -426,6 +427,10 @@ impl GameConfig {
             && self.hook_overrides.is_empty()
             && self.custom_env.is_empty()
             && OptiScalerGameConfig::is_none_or_empty(&self.optiscaler)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.name.as_deref().is_none_or(|s| s.trim().is_empty()) && self.has_no_settings()
     }
 
     /// Counts per-game single overrides (excluding assigned preset and OptiScaler toggle).
@@ -566,6 +571,7 @@ impl Config {
             return Err(GamerunError::UnsupportedSchemaVersion(cfg.schema_version));
         }
         cfg.ensure_default_preset();
+        cfg.prune_empty_launcher_games();
         Ok(cfg)
     }
 
@@ -664,6 +670,36 @@ impl Config {
         }
     }
 
+    /// Removes a single non-custom (`steam:*` / `heroic:*`) game entry if it has no actual
+    /// settings (ignoring any cached display `name`).
+    pub fn prune_empty_game(&mut self, game_key: &str) -> bool {
+        if crate::launchers::LauncherKind::from_game_key(game_key)
+            == crate::launchers::LauncherKind::Custom
+        {
+            return false;
+        }
+        if self
+            .games
+            .get(game_key)
+            .is_some_and(GameConfig::has_no_settings)
+        {
+            self.games.remove(game_key);
+            return true;
+        }
+        false
+    }
+
+    /// Removes all non-custom (`steam:*` / `heroic:*`) game entries that have no actual settings.
+    pub fn prune_empty_launcher_games(&mut self) -> usize {
+        let before = self.games.len();
+        self.games.retain(|key, cfg| {
+            crate::launchers::LauncherKind::from_game_key(key)
+                == crate::launchers::LauncherKind::Custom
+                || !cfg.has_no_settings()
+        });
+        before - self.games.len()
+    }
+
     /// Removes `option_id` from `options` and cleans up orphan overrides, session rules, and inject targets.
     pub fn delete_option_and_cleanup(&mut self, option_id: &str) -> bool {
         let before = self.options.len();
@@ -677,6 +713,7 @@ impl Config {
         for game in self.games.values_mut() {
             game.overrides.remove(option_id);
         }
+        self.prune_empty_launcher_games();
         for rule in self.session_rules.values_mut() {
             rule.force.remove(option_id);
             rule.remap.remove(option_id);
@@ -784,6 +821,7 @@ impl Config {
         for game in self.games.values_mut() {
             game.hook_overrides.remove(hook_id);
         }
+        self.prune_empty_launcher_games();
         for rule in self.session_rules.values_mut() {
             rule.force_hooks.remove(hook_id);
         }
@@ -832,6 +870,7 @@ impl Config {
                 game.preset = None;
             }
         }
+        self.prune_empty_launcher_games();
         true
     }
 }

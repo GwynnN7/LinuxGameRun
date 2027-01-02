@@ -43,6 +43,8 @@ impl LauncherKind {
     }
 }
 
+pub const CONFIGURED_NOT_INSTALLED_TAG: &str = "Configured (Not Installed)";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiscoveredGame {
     pub key: String,
@@ -56,6 +58,13 @@ pub struct DiscoveredGame {
     pub existing_launch_options: Option<String>,
     pub has_gamerun_launch_option: bool,
     pub runner_tag: Option<String>,
+}
+
+impl DiscoveredGame {
+    pub fn is_not_installed(&self) -> bool {
+        self.launcher != LauncherKind::Custom
+            && self.runner_tag.as_deref() == Some(CONFIGURED_NOT_INSTALLED_TAG)
+    }
 }
 
 pub trait LauncherProvider {
@@ -128,6 +137,9 @@ pub fn discover_all_games(
             continue;
         }
         let launcher = LauncherKind::from_game_key(key);
+        if launcher != LauncherKind::Custom && cfg.has_no_settings() {
+            continue;
+        }
         let raw_id = key
             .split_once(':')
             .map(|(_, id)| id.to_string())
@@ -150,7 +162,7 @@ pub fn discover_all_games(
             is_tool: false,
             existing_launch_options: None,
             has_gamerun_launch_option: false,
-            runner_tag: Some("Configured (Not Installed)".to_string()),
+            runner_tag: Some(CONFIGURED_NOT_INSTALLED_TAG.to_string()),
         });
     }
 

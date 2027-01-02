@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gamerun_core::config::{DEFAULT_PRESET_ID, DEFAULT_PRESET_NAME, OptionKind, OverrideValue};
-use gamerun_core::launchers::LauncherKind;
+use gamerun_core::launchers::{DiscoveredGame, LauncherKind};
 use gamerun_core::resolve::{
     ResolutionSource, ResolveRequest, ResolvedHook, ResolvedOption, RuntimeContext, resolve_command,
 };
@@ -289,6 +289,10 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         actions.append(&steam_btn);
     }
 
+    let is_not_installed = discovered
+        .as_ref()
+        .is_some_and(DiscoveredGame::is_not_installed);
+
     let reset_all_btn = gtk::Button::builder()
         .label("Reset Overrides")
         .sensitive(override_count > 0)
@@ -300,7 +304,7 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
         let c = ctrl.clone();
         let gkey = game_key.to_string();
         reset_all_btn.connect_clicked(move |_| {
-            {
+            let pruned_uninstalled = {
                 let mut st = c.state.borrow_mut();
                 if let Some(gc) = st.config.games.get_mut(&gkey) {
                     gc.overrides.clear();
@@ -310,13 +314,24 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
                     gc.custom_inner_wrappers.clear();
                     gc.custom_game_args.clear();
                 }
-                prune_if_empty(&mut st.config, &gkey, launcher);
-            }
+                let pruned = prune_if_empty(&mut st.config, &gkey, launcher);
+                if pruned && is_not_installed {
+                    st.discovery.games.retain(|g| g.key != gkey);
+                    true
+                } else {
+                    false
+                }
+            };
             c.mark_dirty();
             sidebar::rebuild_games_list(&c);
             let c2 = c.clone();
-            glib::idle_add_local_once(move || c2.rebuild_current_view());
-            c.toast("Cleared game overrides");
+            if pruned_uninstalled {
+                glib::idle_add_local_once(move || c2.navigate_to(ActiveView::Presets));
+                c.toast("Cleared overrides and removed empty config");
+            } else {
+                glib::idle_add_local_once(move || c2.rebuild_current_view());
+                c.toast("Cleared game overrides");
+            }
         });
     }
     actions.append(&reset_all_btn);
@@ -356,6 +371,47 @@ pub fn build(ctrl: &Rc<AppController>, game_key: &str) -> gtk::Widget {
             alert.present(Some(&c.window));
         });
         actions.append(&del_btn);
+    } else if is_not_installed {
+        let remove_btn = make_icon_label_button("user-trash-symbolic", "Remove Config");
+        remove_btn.add_css_class("destructive-action");
+        remove_btn.set_tooltip_text(Some(
+            "Remove saved configuration for this uninstalled game from config.toml",
+        ));
+        let c = ctrl.clone();
+        let gkey = game_key.to_string();
+        let dname = display_name.clone();
+        remove_btn.connect_clicked(move |_| {
+            let alert = adw::AlertDialog::builder()
+                .heading("Remove Saved Config?")
+                .body(format!(
+                    "Remove '{dname}' ({gkey}) and all its saved settings from config.toml?"
+                ))
+                .default_response("cancel")
+                .close_response("cancel")
+                .build();
+            alert.add_response("cancel", "Cancel");
+            alert.add_response("remove", "Remove");
+            alert.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+
+            let c_in = c.clone();
+            let g_in = gkey.clone();
+            let name_in = dname.clone();
+            alert.connect_response(None, move |_, resp| {
+                if resp == "remove" {
+                    {
+                        let mut st = c_in.state.borrow_mut();
+                        st.config.games.remove(&g_in);
+                        st.discovery.games.retain(|g| g.key != g_in);
+                    }
+                    c_in.mark_dirty();
+                    sidebar::rebuild_games_list(&c_in);
+                    c_in.navigate_to(ActiveView::Presets);
+                    c_in.toast(&format!("Removed config for {name_in}"));
+                }
+            });
+            alert.present(Some(&c.window));
+        });
+        actions.append(&remove_btn);
     }
 
     info_col.append(&actions);
@@ -1088,11 +1144,13 @@ fn set_pill_state(pill: &gtk::Label, text: &str, extra_class: Option<&str>) {
     }
 }
 
-fn prune_if_empty(config: &mut gamerun_core::Config, game_key: &str, launcher: LauncherKind) {
-    if launcher != LauncherKind::Custom
-        && let Some(gc) = config.games.get(game_key)
-        && gc.is_empty()
-    {
-        config.games.remove(game_key);
+fn prune_if_empty(
+    config: &mut gamerun_core::Config,
+    game_key: &str,
+    launcher: LauncherKind,
+) -> bool {
+    if launcher != LauncherKind::Custom {
+        return config.prune_empty_game(game_key);
     }
+    false
 }

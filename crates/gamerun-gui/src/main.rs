@@ -476,7 +476,9 @@ fn build_ui(app: &adw::Application, initial_game: Option<String>) {
     }
     window.add_action(&search_action);
 
-    let auto_save_action = gio::SimpleAction::new_stateful("auto-save", None, &false.to_variant());
+    let initial_auto_save = ctrl.state.borrow().auto_save;
+    let auto_save_action =
+        gio::SimpleAction::new_stateful("auto-save", None, &initial_auto_save.to_variant());
     {
         let c = ctrl.clone();
         auto_save_action.connect_change_state(move |action, state| {
